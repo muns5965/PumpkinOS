@@ -5,7 +5,7 @@ import sys
 import numpy as np
 from PIL import Image, ImageFilter
 
-shots, pc = sys.argv[1], sys.argv[2]
+shots, pc, apps = sys.argv[1], sys.argv[2], sys.argv[3:]
 ok = True
 
 def report(good, text):
@@ -31,18 +31,19 @@ def soft(img):
     v = 255 - np.asarray(img.filter(ImageFilter.GaussianBlur(1.2))).astype(float)
     return v - v.mean()
 
-ref = soft(Image.open(pc).convert("L").crop((0, 0, 320, 450)))
-img = Image.open(f"{shots}/test68k.png").convert("L")
-w, h = img.size
-s = w / 320
-best = (-1.0, 0)
-for y in range(0, max(1, h - int(450 * s))):
-    v = soft(img.resize((320, 450), Image.BOX, (0, y, w, y + 450 * s)))
-    n = np.sqrt((v * v).sum() * (ref * ref).sum())
-    best = max(best, (float((v * ref).sum() / n) if n else 0.0, y))
-report(best[0] > 0.9, f"68K app drawn as on the desktop: match {best[0]:.1%} at y={best[1]}, scale {s:.3f}")
+for app in apps:
+    ref = soft(Image.open(f"{pc}/{app}.png").convert("L").crop((0, 0, 320, 450)))
+    img = Image.open(f"{shots}/{app}.png").convert("L")
+    w, h = img.size
+    s = w / 320
+    best = (-1.0, 0)
+    for y in range(0, max(1, h - int(450 * s))):
+        v = soft(img.resize((320, 450), Image.BOX, (0, y, w, y + 450 * s)))
+        n = np.sqrt((v * v).sum() * (ref * ref).sum())
+        best = max(best, (float((v * ref).sum() / n) if n else 0.0, y))
+    report(best[0] > 0.9, f"{app} drawn as on the desktop: match {best[0]:.1%} at y={best[1]}, scale {s:.3f}")
 if not ok:  # a rough picture for the log: 0 dark .. 9 light
-    for n in ("launcher", "test68k"):
+    for n in ["launcher"] + apps:
         g = np.asarray(Image.open(f"{shots}/{n}.png").convert("L").resize((40, 44), Image.BOX))
         print(n); print("\n".join("|" + "".join(str(int(v) * 10 // 256) for v in r) for r in g))
         print("average colour", np.asarray(Image.open(f"{shots}/{n}.png").convert("RGB")).reshape(-1, 3).mean(0).round())

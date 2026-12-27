@@ -11,18 +11,25 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 top() { adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | sort -u
   adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null; adb shell cat /data/local/tmp/ui.xml | grep -o 'text="[^"]\+"' | head; }
 adb install -r --abi arm64-v8a "$APK" || exit 1
+adb shell cmd locale set-app-locales $P --user 0 --locales ko-KR
 adb logcat -c
 adb shell am start -W -n $P/.PumpkinActivity; sleep 25
 for n in 1 2 3 4 5 6; do adb exec-out screencap -p > shots/strip$n.png; sleep 0.7; done
 adb exec-out screencap -p > shots/launcher.png; top; alive "launcher is running"
 adb shell am force-stop $P
-adb push "$PRC" /data/local/tmp/Test68K.prc
-adb shell chmod 644 /data/local/tmp/Test68K.prc
-as "cp /data/local/tmp/Test68K.prc files/pumpkin/vfs/app_install/"
-as "sed -i \"s/^  mode     = 1,/  mode     = 1, launcher = \\\"Test68K\\\",/\" files/pumpkin/script/pumpkin_android.lua"
-as "grep launcher files/pumpkin/script/pumpkin_android.lua"
-adb shell am start -W -n $P/.PumpkinActivity; sleep 25
-adb exec-out screencap -p > shots/test68k.png; top; alive "68K test app is running"
+# starts a test app in place of the Launcher
+run() {
+  adb push "$(dirname "$PRC")/$1.prc" /data/local/tmp/$1.prc
+  adb shell chmod 644 /data/local/tmp/$1.prc
+  as "cp /data/local/tmp/$1.prc files/pumpkin/vfs/app_install/"
+  as "sed -i \"s/^  mode     = 1,.*/  mode     = 1, launcher = \\\"$1\\\",/\" files/pumpkin/script/pumpkin_android.lua"
+  as "grep launcher files/pumpkin/script/pumpkin_android.lua"
+  adb shell am start -W -n $P/.PumpkinActivity; sleep 25
+  adb exec-out screencap -p > shots/$1.png; top; alive "$1 is running"
+}
+run TestHangul
+adb shell am force-stop $P
+run Test68K
 # Back twice closes the app after saving, once does not; then it starts again
 adb shell input keyevent 4; sleep 4; alive "still running after one Back"
 adb shell "input keyevent 4; input keyevent 4"; sleep 7
@@ -39,5 +46,5 @@ echo "app processes:$PIDS, $(wc -l < shots/app.log) log lines"
 if grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/app.log || grep "$P" shots/logcat.txt | grep -E "Fatal signal|has died|ANR in"; then echo "FAIL: crash in the log"; RC=1; else echo "PASS: no crash in the log"; fi
 grep -iE "SDL|pumpkin" shots/logcat.txt | grep -E " [WE] " | head -20
 as "cat files/pumpkin/crash.log"
-python3 tests/android/check_screens.py shots "$(dirname "$PRC")/Test68K.png" || RC=1
+python3 tests/android/check_screens.py shots "$(dirname "$PRC")" Test68K TestHangul || RC=1
 exit $RC
