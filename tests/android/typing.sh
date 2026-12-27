@@ -47,7 +47,9 @@ ime "k=22"; ime "t=$(hex X)"               # right arrow
 ime "m=1"; ime "p=$(hex 붙임)"
 adb exec-out screencap -p > shots/memo_typed.png
 adb shell input keyevent 4; sleep 2; UP=0
-tap 28 305; sleep 2
+for n in 1 2 3; do  # Done; Android's note about the clipboard can be in the way
+  tap 28 305; sleep 2; [ "$(memos)" != "[]" ] && break; echo "Done: try $n had no effect"; adb exec-out screencap -p > shots/memo_done$n.png; sleep 5
+done
 adb exec-out screencap -p > shots/memo_list.png
 check "typed through Android" "g가uXe붙임st한글 a나"
 adb shell "input keyevent 4; input keyevent 4"; sleep 7
