@@ -23,6 +23,13 @@ as "sed -i \"s/^  mode     = 1,/  mode     = 1, launcher = \\\"Test68K\\\",/\" f
 as "grep launcher files/pumpkin/script/pumpkin_android.lua"
 adb shell am start -W -n $P/.PumpkinActivity; sleep 25
 adb exec-out screencap -p > shots/test68k.png; top; alive "68K test app is running"
+# Back twice closes the app after saving, once does not; then it starts again
+adb shell input keyevent 4; sleep 4; alive "still running after one Back"
+adb shell "input keyevent 4; input keyevent 4"; sleep 7
+if adb shell pidof $P >/dev/null; then echo "FAIL: Back twice did not close the app"; RC=1; else echo "PASS: Back twice closes the app"; fi
+adb logcat -d | grep -E "saving system preferences|PumpkinOS: closing" | tail -2
+adb logcat -d | grep -q "saving system preferences" && echo "PASS: preferences saved" || { echo "FAIL: preferences not saved"; RC=1; }
+adb shell am start -W -n $P/.PumpkinActivity >/dev/null; sleep 12; alive "starts again after closing"
 adb logcat -d > shots/logcat.txt
 as "ls files/pumpkin files/pumpkin/vfs/app_storage"
 # lines of our own processes only: the emulator's Google apps crash by themselves
