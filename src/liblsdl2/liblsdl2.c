@@ -1556,6 +1556,12 @@ static int libsdl_window_shader(window_t *_window, int i, char *vertex, int vlen
 }
 #endif
 
+static void libsdl_window_notice(window_t *_window, char *msg) {
+#if defined(ANDROID)
+  SDL_AndroidShowToast(msg, 1, -1, 0, 0);
+#endif
+}
+
 static int libsdl_window_text_input(window_t *_window, int show) {
   libsdl_window_t *window = (libsdl_window_t *)_window;
   SDL_Rect rect;
@@ -1905,6 +1911,7 @@ int liblsdl2_load(void) {
 #endif
   window_provider.drop_file = libsdl_window_drop_file;
   window_provider.text_input = libsdl_window_text_input;
+  window_provider.notice = libsdl_window_notice;
 
   sys_memset(&audio_provider, 0, sizeof(audio_provider));
   audio_provider.init = libsdl_audio_init;

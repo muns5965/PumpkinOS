@@ -6,6 +6,7 @@
 #include "vfs.h"
 #include "pumpkin.h"
 #include "navigator.h"
+#include "language.h"
 #include "xalloc.h"
 #include "debug.h"
 
@@ -36,6 +37,7 @@ typedef struct {
   // sends a backspace for each of them that it takes back.
   UInt32 typedMissing;
   int typedCount;
+  Boolean typedNotice;
 } evt_module_t;
 
 static void typedReset(evt_module_t *module) {
@@ -51,7 +53,19 @@ static Boolean typedKey(evt_module_t *module, int key) {
     missing = pumpkin_from_unicode(key & WINDOW_KEY_CHAR_MASK) == 0;
     module->typedMissing = (module->typedMissing << 1) | (missing ? 1 : 0);
     if (module->typedCount < 32) module->typedCount++;
-    if (missing) debug(DEBUG_INFO, PALMOS_MODULE, "no character for U+%04X", key & WINDOW_KEY_CHAR_MASK);
+    if (missing) {
+      language_t *lang = LanguageGet();
+      UInt32 cp = key & WINDOW_KEY_CHAR_MASK;
+      char buf[128];
+      debug(DEBUG_INFO, PALMOS_MODULE, "no character for U+%04X", cp);
+      if (cp >= 0x3131 && cp <= 0xD7A3 && !module->typedNotice) {
+        // this should not happen: say why instead of dropping it silently
+        module->typedNotice = true;
+        sys_snprintf(buf, sizeof(buf)-1, "U+%04X: no Korean text here (language %d, module %s)",
+          cp, (int)PrefGetPreference(prefLanguage), lang ? (lang->fromUnicode ? "without this character" : "old") : "missing");
+        pumpkin_notice(buf);
+      }
+    }
     return !missing;
   }
   if (key == '\b' && module->typedCount > 0) {

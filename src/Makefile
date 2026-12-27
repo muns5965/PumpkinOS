@@ -1,7 +1,7 @@
 include common.mak
 
 DIRS=../bin ../lib ../tools ../vfs/app_card/PALM/Programs ../vfs/app_install ../vfs/app_storage ../vfs/app_tos/A ../vfs/app_tos/B ../vfs/app_tos/C/hd
-BASE_MODULES=pilrc prcbuild libpit lua libpumpkin libos BOOT Launcher Preferences Command vi LuaSyntax Japanese Korean compat
+BASE_MODULES=pilrc prcbuild libpit lua libpumpkin libos BOOT Launcher Preferences Command vi LuaSyntax Japanese compat
 
 ifeq ($(OSNAME),GNU/Linux)
 
@@ -56,7 +56,7 @@ ERROR=make_error
 ERROR_MSG=Set SDL2 to an SDL2 source tree built for Android (build_android.sh does this)
 endif
 # with the PIM apps, which the dock's hard buttons launch
-BASE_MODULES=pilrc prcbuild libpit lua libpumpkin libos BOOT Launcher Preferences DateBook AddressBook ToDoList MemoPad Korean
+BASE_MODULES=pilrc prcbuild libpit lua libpumpkin libos BOOT Launcher Preferences DateBook AddressBook ToDoList MemoPad
 ifneq ($(UNICORN),)
 UNICORN_MODULE=UnicornArm
 endif

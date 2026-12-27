@@ -11,6 +11,8 @@
 
 #define LANGUAGE_CREATOR 'lang'
 
+extern Err KoreanLanguageSet(language_t *lang);
+
 language_t *LanguageInit(UInt32 id) {
   language_t *lang = NULL;
   DmSearchStateType stateInfo;
@@ -27,6 +29,15 @@ language_t *LanguageInit(UInt32 id) {
   sys_snprintf(stype, sizeof(stype)-1, "%04d", id);
   pumpkin_s2id(&type, stype);
   langName = PrefLanguageName(id);
+
+  if (id == lKorean) {
+    if ((lang = xcalloc(1, sizeof(language_t))) != NULL && KoreanLanguageSet(lang) != errNone) {
+      xfree(lang);
+      lang = NULL;
+    }
+    debug(DEBUG_INFO, "Language", "built in %d (%s) %s", id, langName, lang ? "succeeded" : "failed");
+    return lang;
+  }
 
   if ((err = DmGetNextDatabaseByTypeCreator(true, &stateInfo, type, LANGUAGE_CREATOR, false, &cardNo, &dbID)) == errNone) {
     if ((dbRef = DmOpenDatabase(cardNo, dbID, dmModeReadOnly)) != NULL) {

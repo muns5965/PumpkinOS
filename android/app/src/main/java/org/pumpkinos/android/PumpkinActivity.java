@@ -435,6 +435,7 @@ public class PumpkinActivity extends SDLActivity {
             new File(root, "vfs/app_storage").mkdirs();
             new File(root, "vfs/app_card/PALM/Programs").mkdirs();
             writeStamp(stamp, version);
+            toast("PumpkinOS " + version.split("/")[0], Toast.LENGTH_LONG);
         } catch (IOException e) {
             Log.e(TAG, "could not install PumpkinOS files", e);
         }

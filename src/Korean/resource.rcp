@@ -1,5 +1,0 @@
-// Glyph index and 16x16 bitmaps, made by gen_hangul.py
-DATA "hgul" ID 1 "hangul16.dat"
-
-// Unicode to CP949, for typing
-DATA "hgul" ID 2 "unicode.dat"

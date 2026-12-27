@@ -91,6 +91,7 @@ typedef struct {
   // show (1), hide (0) or toggle (-1) the host's text input (on Android the
   // on-screen keyboard); returns 1 if it is shown
   int (*text_input)(window_t *_window, int show);
+  void (*notice)(window_t *_window, char *msg);
   void *data;
 } window_provider_t;
 

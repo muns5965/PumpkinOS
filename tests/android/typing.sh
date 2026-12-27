@@ -44,17 +44,17 @@ adb exec-out screencap -p > shots/memo_tapped.png
 ime "m=-1"                                 # the arrow of a keyboard
 compose ㄱ 가; ime f
 ime "k=22"; ime "t=$(hex X)"               # right arrow
-ime "m=1"; ime "p=$(hex 붙임)"
+ime "m=1"; ime "p=$(hex A한B글C)"
 adb exec-out screencap -p > shots/memo_typed.png
 adb shell input keyevent 4; sleep 2; UP=0
 for n in 1 2 3; do  # Done; Android's note about the clipboard can be in the way
   tap 28 305; sleep 2; [ "$(memos)" != "[]" ] && break; echo "Done: try $n had no effect"; adb exec-out screencap -p > shots/memo_done$n.png; sleep 5
 done
 adb exec-out screencap -p > shots/memo_list.png
-check "typed through Android" "g가uXe붙임st한글 a나"
+check "typed through Android" "g가uXeA한B글Cst한글 a나"
 adb shell "input keyevent 4; input keyevent 4"; sleep 7
 adb shell am start -W -n $P/.PumpkinActivity >/dev/null; sleep 12
-check "the memo is there after a restart" "g가uXe붙임st한글 a나"
+check "the memo is there after a restart" "g가uXeA한B글Cst한글 a나"
 adb shell ime reset >/dev/null
-adb logcat -d | grep -E "TestIme|no character for|screen moved|new keyboard text|PumpkinOS: touch" | cut -c1-140 | tail -50
+adb logcat -d | grep -E "TestIme|no character for|notice:|screen moved|new keyboard text|PumpkinOS: touch" | cut -c1-140 | tail -50
 exit $RC

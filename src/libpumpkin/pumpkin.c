@@ -2113,7 +2113,20 @@ static int pumpkin_text_language(void) {
     return value.value.i;
   }
 
+#if defined(ANDROID)
+  return lKorean;
+#else
   return 0;
+#endif
+}
+
+// Something the user should know now, from any thread. The host shows it if it
+// can (a toast on Android).
+void pumpkin_notice(char *msg) {
+  debug(DEBUG_INFO, PUMPKINOS, "notice: %s", msg);
+  if (pumpkin_module.wp && pumpkin_module.wp->notice) {
+    pumpkin_module.wp->notice(pumpkin_module.w, msg);
+  }
 }
 
 static int pumpkin_local_init(int i, uint32_t taskId, texture_t *texture, uint32_t creator, char *name, int width, int height, int enableSound, int heapSize, int heapAlign, uint16_t localeIndex, int x, int y) {

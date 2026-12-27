@@ -14,8 +14,9 @@ android {
         // the newer restrictions on loading code from app data.
         //noinspection ExpiredTargetSdkVersion
         targetSdk 28
-        versionCode 1
-        versionName '0.1'
+        // the build can be told apart: shown after an update and in Android's app info
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName '0.2-' + (System.getenv('GITHUB_SHA') ?: 'local').take(7)
         ndk {
             abiFilters 'arm64-v8a'
         }

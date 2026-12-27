@@ -38,6 +38,7 @@ K = Keyboard
 long = "여러 줄 붙여넣기 시험입니다. ABC 123, 한글과 English가 섞인 긴 문장을 한 번에 넣습니다.\n둘째 줄 가나다라마바사\n셋째 줄 끝"
 tests = {
     "guest": (K().steps("guest", "guestㅎ", "guest하", "guest한", "guest한ㄱ", "guest한그", "guest한글"), "guest한글"),
+    "paste_mixed": (K().set("A한B글C"), "A한B글C"),
     "delete_hangul": (K().steps("guest한글", "guest한", "guest"), "guest"),
     "delete_mixed": (K().steps("a한b글c", "a한b글", "a한b", "a한"), "a한"),
     "delete_old_text": (K().set("가나a다").do("wait 300").tap(300, 200).do("bs 1").do("bs 1"), "가나"),

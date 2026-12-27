@@ -12,6 +12,26 @@
 // The font is Neo Dunggeunmo, converted by gen_hangul.py. Its licence is in
 // licenses/NeoDunggeunmo-OFL.txt.
 
+// This is part of libpumpkin and not a language module in a PRC, so that
+// nothing has to be installed or loaded for it. The tables, see gen_hangul.py:
+__asm__(
+  ".pushsection .rodata\n"
+  ".balign 16\n"
+  ".globl korean_hangul16\n"
+  ".hidden korean_hangul16\n"
+  "korean_hangul16: .incbin \"" KOREAN_DIR "/hangul16.dat\"\n"
+  ".globl korean_unicode\n"
+  ".hidden korean_unicode\n"
+  "korean_unicode: .incbin \"" KOREAN_DIR "/unicode.dat\"\n"
+  ".globl korean_unicode_end\n"
+  ".hidden korean_unicode_end\n"
+  "korean_unicode_end: .byte 0\n"
+  ".popsection\n"
+);
+extern const UInt8 korean_hangul16[];
+extern const UInt8 korean_unicode[];
+extern const UInt8 korean_unicode_end[];
+
 #define FIRST_LEAD   0x81
 #define LAST_LEAD    0xFE
 #define FIRST_TRAIL  0x41
@@ -25,11 +45,10 @@
 #define NUM_STYLES   4
 
 typedef struct {
-  MemHandle h, hu;
-  UInt8 *unicode;
+  const UInt8 *unicode;
   UInt32 numUnicode;
-  UInt8 *index;
-  UInt8 *glyphs;
+  const UInt8 *index;
+  const UInt8 *glyphs;
   // one font for each text style and lead byte, made when first drawn
   FontTypeV2 *f[NUM_STYLES][NUM_LEADS];
 } korean_t;
@@ -45,7 +64,7 @@ static int fontStyle(FontID font) {
 }
 
 static UInt16 glyphIndex(korean_t *korean, UInt8 lead, UInt8 trail) {
-  UInt8 *p;
+  const UInt8 *p;
 
   if (lead < FIRST_LEAD || lead > LAST_LEAD || trail < FIRST_TRAIL || trail > LAST_TRAIL) return 0;
   p = &korean->index[((lead - FIRST_LEAD) * NUM_TRAILS + trail - FIRST_TRAIL) * 2];
@@ -53,7 +72,7 @@ static UInt16 glyphIndex(korean_t *korean, UInt8 lead, UInt8 trail) {
 }
 
 static UInt16 glyphRow(korean_t *korean, UInt16 glyph, int row) {
-  UInt8 *p;
+  const UInt8 *p;
 
   if (glyph == 0) return 0;
   // a character the font does not have (most Hanja): an empty box
@@ -202,7 +221,7 @@ static UInt8 mapChar(UInt32 w, FontType **f, void *data) {
 static UInt32 fromUnicode(UInt32 cp, void *data) {
   korean_t *korean = (korean_t *)data;
   UInt32 lo = 0, hi = korean->numUnicode, mid, u;
-  UInt8 *p;
+  const UInt8 *p;
 
   while (lo < hi) {
     mid = (lo + hi) / 2;
@@ -225,33 +244,19 @@ static void finish(void *data) {
         if (korean->f[i][j]) destroyFont(korean->f[i][j]);
       }
     }
-    if (korean->hu) {
-      MemHandleUnlock(korean->hu);
-      DmReleaseResource(korean->hu);
-    }
-    MemHandleUnlock(korean->h);
-    DmReleaseResource(korean->h);
     sys_free(korean);
   }
 }
 
-Err LanguageSet(language_t *lang) {
+Err KoreanLanguageSet(language_t *lang) {
   korean_t *korean;
 
   if ((korean = sys_calloc(1, sizeof(korean_t))) == NULL) return sysErrNoFreeResource;
 
-  if ((korean->h = DmGetResource('hgul', 1)) == NULL) {
-    debug(DEBUG_ERROR, "Korean", "glyphs not found");
-    sys_free(korean);
-    return sysErrParamErr;
-  }
-
-  korean->index = MemHandleLock(korean->h);
-  korean->glyphs = korean->index + NUM_LEADS * NUM_TRAILS * 2;
-  if ((korean->hu = DmGetResource('hgul', 2)) != NULL) {
-    korean->numUnicode = MemHandleSize(korean->hu) / 4;
-    korean->unicode = MemHandleLock(korean->hu);
-  }
+  korean->index = korean_hangul16;
+  korean->glyphs = korean_hangul16 + NUM_LEADS * NUM_TRAILS * 2;
+  korean->unicode = korean_unicode;
+  korean->numUnicode = (korean_unicode_end - korean_unicode) / 4;
   lang->fromUnicode = fromUnicode;
   lang->nextChar = nextChar;
   lang->mapChar = mapChar;
