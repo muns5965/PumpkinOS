@@ -16,7 +16,11 @@ tap() { # Palm coordinates on the 320x532 screen, moved up by UP host pixels
   local y0=$(( (H - W * 532 / 320) / 2 - UP ))
   adb shell input tap $(( $1 * W / 320 )) $(( y0 + $2 * W / 320 )); sleep 1; }
 
-adb install -r "$1" && adb shell ime enable test.ime/.Keyboard && adb shell ime set test.ime/.Keyboard
+adb install -r "$1"
+# the system finds a new keyboard a little after it is installed
+for n in $(seq 20); do adb shell ime enable test.ime/.Keyboard 2>&1 | grep -q "Unknown" || break; sleep 2; done
+adb shell ime set test.ime/.Keyboard; sleep 2
+adb shell ime list -s
 adb shell am force-stop $P
 as "sed -i \"s/launcher = \\\"[A-Za-z0-9 ]*\\\"/launcher = \\\"Memo Pad\\\"/\" files/pumpkin/script/pumpkin_android.lua"
 adb logcat -c
