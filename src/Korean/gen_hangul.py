@@ -23,7 +23,18 @@ from PIL import Image, ImageDraw, ImageFont
 ttf, out = sys.argv[1:3]
 size = int(sys.argv[3]) if sys.argv[3:] else 16
 cmap = TTFont(ttf).getBestCmap()
-font = ImageFont.truetype(ttf, size)
+# Drawn large and then one point taken from each pixel. Drawn at its own size in
+# black and white, FreeType adds pixels where strokes touch ("dropout control"):
+# a third of the syllables came out with thick, ragged strokes.
+S = 16
+font = ImageFont.truetype(ttf, size * S)
+def width(c): return round(font.getlength(c) / S)
+def draw(c, w, h, x=0):
+    im = Image.new("L", (w * S, h * S), 0)
+    ImageDraw.Draw(im).text((x * S, 0), c, font=font, fill=255)
+    a = im.resize((w, h), Image.BOX)
+    if any(20 < v < 235 for v in a.tobytes()): sys.exit(f"{c!r} is not on the pixel grid")
+    return a.point(lambda v: 255 if v > 127 else 0).convert("1", dither=Image.NONE)
 index, glyphs, hangul, unicode = [], [], 0, []
 for lead in range(0x81, 0xFF):
     for trail in range(0x41, 0xFF):
@@ -36,10 +47,7 @@ for lead in range(0x81, 0xFF):
         if ord(c) not in cmap:
             index.append(0xFFFF)
             continue
-        im = Image.new("1", (16, 16), 0)
-        d = ImageDraw.Draw(im)
-        d.fontmode = "1"
-        d.text(((size - round(font.getlength(c))) // 2, 0), c, font=font, fill=1)
+        im = draw(c, 16, 16, (size - width(c)) // 2)
         glyphs.append(im.tobytes())
         index.append(len(glyphs))
         hangul += "\uac00" <= c <= "\ud7a3"
@@ -50,18 +58,15 @@ with open(os.path.join(os.path.dirname(out), "unicode.dat"), "wb") as f:
     for pair in sorted(unicode):
         f.write(struct.pack(">2H", *pair))
 if sys.argv[4:]:
-    ascent, descent = font.getmetrics()
+    ascent, descent = (v // S for v in font.getmetrics())
     with open(sys.argv[4] + "_144.txt", "w") as f, open(sys.argv[4] + "_72.txt", "w") as low:
         f.write(f"fontType 37376\nascent {ascent}\ndescent {descent}\n\n")
         low.write(f"fontType 36864\nascent {ascent // 2}\ndescent {descent // 2}\n\n")
         for code in range(32, 256):
             c = bytes([code]).decode("cp1252", "ignore")
             if not c or ord(c) not in cmap: continue
-            w = max(2, (round(font.getlength(c)) + 1) // 2 * 2)
-            im = Image.new("1", (w, ascent + descent), 0)
-            d = ImageDraw.Draw(im)
-            d.fontmode = "1"
-            d.text((0, 0), c, font=font, fill=1)
+            w = max(2, (width(c) + 1) // 2 * 2)
+            im = draw(c, w, ascent + descent)
             f.write(f"GLYPH {code}\n")
             for y in range(im.height): f.write("".join("#" if im.getpixel((x, y)) else "-" for x in range(w)) + "\n")
             f.write("\n")

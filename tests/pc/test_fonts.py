@@ -15,8 +15,8 @@ SHORT = "A한B글C\\n가나다라마바사아자차카타파하\\n홍익인간"
 LONG = "\\n".join(f"{i} 한글 memo" for i in range(1, 21))
 # rows of ruled lines and dark pixels: another font, or Korean drawn as Latin
 # letters, gives other numbers
-WANT = {"std": (22, 1529), "bold": (22, 2164), "largebold": (16, 2300), "galmuri12": (34, 816), "mono8x14": (34, 1420),
-        "mono16x16": (30, 1599), "mono8x16": (30, 1476), "long_end": (34, 3775)}
+WANT = {"std": (22, 1516), "bold": (22, 2151), "largebold": (16, 2287), "galmuri12": (34, 816), "mono8x14": (34, 1407),
+        "mono16x16": (30, 1586), "mono8x16": (30, 1463), "long_end": (34, 3775)}
 def choose(font, first):  # the menu bar opens with the menu that was used last
     return ["tap 50 10", "wait 700"] + (["tap 190 12", "wait 700"] if first else []) + ["tap 190 34", "wait 900", f"tap {FONT[font]} 247", "wait 400", "tap 50 293", "wait 900"]
 
