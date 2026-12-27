@@ -38,7 +38,6 @@ compose ㅎ 하 한; adb exec-out screencap -p > shots/memo_composing.png
 compose 한ㄱ 한그 한글; ime f
 ime "t=$(hex '😀')"; ime "d=2"          # an emoji the Palm does not have, and back
 ime "t=$(hex ' ab가')"; ime "d=1"; ime "k=67"   # both ways to delete
-adb shell dumpsys input | grep -E "name=.*(InputMethod|Pumpkin|Bar|Taskbar|Gesture|Notif)" | cut -c1-420
 compose ㄴ 나                              # still composing when tapped
 tap 28 40                                  # on the "e", away from the edge gestures
 adb exec-out screencap -p > shots/memo_tapped.png

@@ -288,7 +288,6 @@ public class PumpkinActivity extends SDLActivity {
     // finished where it is and the keyboard starts again with empty text.
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) Log.d(TAG, "touch " + event.getX() + "," + event.getY() + " keyboard " + isScreenKeyboardShown());
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN && mTextEdit != null && isScreenKeyboardShown()) {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             imm.restartInput(mTextEdit);

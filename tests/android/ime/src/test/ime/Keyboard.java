@@ -52,9 +52,11 @@ public class Keyboard extends InputMethodService {
 
     @Override
     public View onCreateInputView() {
-        View v = new View(this);
-        v.setBackgroundColor(Color.rgb(0, 160, 0));
-        v.setMinimumHeight(getResources().getDisplayMetrics().heightPixels * 2 / 5);
+        // a plain View would grow over the whole screen and take every touch
+        android.widget.FrameLayout v = new android.widget.FrameLayout(this);
+        View keys = new View(this);
+        keys.setBackgroundColor(Color.rgb(0, 160, 0));
+        v.addView(keys, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, getResources().getDisplayMetrics().heightPixels * 2 / 5));
         return v;
     }
 }
