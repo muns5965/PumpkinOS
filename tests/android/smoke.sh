@@ -5,10 +5,14 @@ set -u
 APK=$1; PRC=$2; P=org.pumpkinos.android; mkdir -p shots; RC=0
 alive() { adb shell pidof $P >/dev/null && echo "PASS: $1" || { echo "FAIL: $1"; RC=1; }; }
 as() { adb shell "run-as $P sh -c '$1'"; }
+adb shell settings put secure immersive_mode_confirmations confirmed
+# what is on top of the app, for reading a failure in the log
+top() { adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | sort -u
+  adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null; adb shell cat /data/local/tmp/ui.xml | grep -o 'text="[^"]\+"' | head; }
 adb install -r --abi arm64-v8a "$APK" || exit 1
 adb logcat -c
 adb shell am start -W -n $P/.PumpkinActivity; sleep 25
-adb exec-out screencap -p > shots/launcher.png; alive "launcher is running"
+adb exec-out screencap -p > shots/launcher.png; top; alive "launcher is running"
 adb shell am force-stop $P
 adb push "$PRC" /data/local/tmp/Test68K.prc
 adb shell chmod 644 /data/local/tmp/Test68K.prc
@@ -16,10 +20,11 @@ as "cp /data/local/tmp/Test68K.prc files/pumpkin/vfs/app_install/"
 as "sed -i \"s/^  mode     = 1,/  mode     = 1, launcher = \\\"Test68K\\\",/\" files/pumpkin/script/pumpkin_android.lua"
 as "grep launcher files/pumpkin/script/pumpkin_android.lua"
 adb shell am start -W -n $P/.PumpkinActivity; sleep 25
-adb exec-out screencap -p > shots/test68k.png; alive "68K test app is running"
+adb exec-out screencap -p > shots/test68k.png; top; alive "68K test app is running"
 adb logcat -d > shots/logcat.txt
 as "ls files/pumpkin files/pumpkin/vfs/app_storage"
 if grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/logcat.txt; then echo "FAIL: crash in the log"; RC=1; else echo "PASS: no crash in the log"; fi
+grep -iE "SDL|pumpkin" shots/logcat.txt | grep -E " [WE] " | head -20
 as "cat files/pumpkin/crash.log"
 python3 tests/android/check_screens.py shots "$(dirname "$PRC")/Test68K.png" || RC=1
 exit $RC

@@ -33,4 +33,9 @@ ink = (ref < 128).sum()
 print(f"best match: difference {best[0]:.2f}/255 at y={best[1]}, width {best[2]}, scale {best[2]/320:.3f}")
 blank = float((255 - ref).mean())
 report(ink > 200 and best[0] < blank * 0.4, f"68K app drawn as on the desktop (a blank screen would differ by {blank:.2f})")
+if not ok:  # a rough picture for the log: 0 dark .. 9 light
+    for n in ("launcher", "test68k"):
+        g = np.asarray(Image.open(f"{shots}/{n}.png").convert("L").resize((40, 44), Image.BOX))
+        print(n); print("\n".join("|" + "".join(str(int(v) * 10 // 256) for v in r) for r in g))
+        print("average colour", np.asarray(Image.open(f"{shots}/{n}.png").convert("RGB")).reshape(-1, 3).mean(0).round())
 sys.exit(0 if ok else 1)
