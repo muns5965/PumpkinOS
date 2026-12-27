@@ -26,7 +26,7 @@ pumpkin.init()
 
 -- E Ink: render in 16 levels of grey (4 bits), the levels the Kompakt's
 -- panel shows. Use 1 for pure black and white, or 16 for full colour.
-greydepth = 4
+greydepth = 16
 
 -- Phone mode: one Palm app at a time on a 320x320 high density screen,
 -- with the dynamic input area (Graffiti and buttons) below it, like a
