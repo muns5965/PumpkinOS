@@ -2,6 +2,7 @@
 # Signs a built APK with the permanent key.
 #
 #   android/sign.sh in.apk out.apk next.apk old.keystore
+#   android/sign.sh --check     only looks at the key
 #
 # out.apk: the old debug key is replaced by the permanent one (APK signature
 #   scheme v3.1), so that it installs over the builds made before, with their data.
@@ -11,7 +12,7 @@
 #
 # KEYSTORE_BASE64 and KEYSTORE_PASSWORD come from the repository's secrets.
 set -euo pipefail
-IN=$1; OUT=$2; NEXT=$3; OLD=$4
+IN=$1; OUT=${2:-}; NEXT=${3:-}; OLD=${4:-}
 ALIAS=${KEY_ALIAS:-pumpkinos}
 TOOLS="$ANDROID_HOME/build-tools/34.0.0"; HERE=$(cd "$(dirname "$0")" && pwd)
 OLD_SHA=6ac3646a2d5f0d2af0364ee7660370037bc376ef7d33df7bfb38c97d226de6b0
@@ -22,11 +23,36 @@ sha() { keytool -exportcert -keystore "$1" -storepass:env "$2" -alias "$3" 2>/de
 [ -n "${KEYSTORE_BASE64:-}" ] || fail "The secret KEYSTORE_BASE64 is not set"
 [ -n "${KEYSTORE_PASSWORD:-}" ] || fail "The secret KEYSTORE_PASSWORD is not set"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; umask 077
-printf %s "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$TMP/new" 2>/dev/null || fail "KEYSTORE_BASE64 is not Base64"
+# What often gets copied with it is left out: BEGIN and END lines of certutil,
+# quotes, a byte order mark, a data: prefix, a file name before "=". The log is public, so of a
+# wrong value only its kind is told.
+python3 - "$TMP/new" <<'PY' || exit 1
+import base64, os, re, sys
+v = os.environ["KEYSTORE_BASE64"]
+t = re.sub(r"-----[^-]*-----", "", v)
+t = re.sub(r"^\s*data:[^,]*,", "", t)
+t = re.sub(r"^\s*KEYSTORE_BASE64\s*[=:]", "", t)
+t = re.sub(r"\\[rn]", "", t)
+t = re.sub(r"[\s\ufeff\u200b\u00a0\"'`]", "", t).replace("-", "+").replace("_", "/").rstrip("=")
+why = None
+if "\u2026" in t or "..." in t: why = "it was shortened: there is a ... in it"
+elif re.search(r"[^A-Za-z0-9+/]", t): why = "it has characters that Base64 does not have"
+elif len(t) < 1000: why = "it is much too short for a keystore"
+elif len(t) % 4 == 1: why = "its length is wrong, a part is missing"
+else:
+    d = base64.b64decode(t + "=" * (-len(t) % 4))
+    if d[:1] != b"\x30" and d[:4] != b"\xfe\xed\xfe\xed": why = "it is Base64 of something that is not a keystore"
+    elif d[:2] == b"\x30\x82" and len(d) < 4 + int.from_bytes(d[2:4], "big"): why = "the end of the keystore is missing"
+if why:
+    print("::error::KEYSTORE_BASE64: " + why)
+    sys.exit(1)
+open(sys.argv[1], "wb").write(d)
+PY
 keytool -list -keystore "$TMP/new" -storepass:env KEYSTORE_PASSWORD >/dev/null 2>&1 || fail "The keystore does not open: wrong KEYSTORE_PASSWORD, or KEYSTORE_BASE64 is not a keystore"
 keytool -list -keystore "$TMP/new" -storepass:env KEYSTORE_PASSWORD -alias "$ALIAS" >/dev/null 2>&1 ||
   fail "No key with the alias $ALIAS; there is: $(keytool -list -keystore "$TMP/new" -storepass:env KEYSTORE_PASSWORD 2>/dev/null | grep -o '^[^,]*, .*Entry' | cut -d, -f1 | tr '\n' ' ')"
 echo "permanent key: SHA-256 $(sha "$TMP/new" KEYSTORE_PASSWORD "$ALIAS")"
+[ "$IN" != --check ] || exit 0
 export DEBUG_PASSWORD=android
 new=(--ks "$TMP/new" --ks-key-alias "$ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD)
 old=(--ks "$OLD" --ks-key-alias androiddebugkey --ks-pass env:DEBUG_PASSWORD --key-pass env:DEBUG_PASSWORD)
