@@ -42,7 +42,9 @@ extern const UInt8 korean_unicode_end[];
 #define GLYPH_SIZE   16
 #define NOT_IN_FONT  0xFFFF
 
-#define NUM_STYLES   4
+#define NUM_STYLES   8
+#define FIRST_MONO   4  // the monospaced fonts of Options, Font
+#define STYLE_SMALL  4  // 6x10: too low for a syllable, which is made smaller
 
 typedef struct {
   const UInt8 *unicode;
@@ -59,6 +61,10 @@ static int fontStyle(FontID font) {
     case boldFont:      return 1;
     case largeFont:     return 2;
     case largeBoldFont: return 3;
+    case mono6x10Font:  return STYLE_SMALL;
+    case mono8x14Font:  return 5;
+    case mono16x16Font: return 6;
+    case mono8x16Font:  return 7;
   }
   return -1;
 }
@@ -81,6 +87,20 @@ static UInt16 glyphRow(korean_t *korean, UInt16 glyph, int row) {
   return (p[0] << 8) | p[1];
 }
 
+// A syllable uses the rows 0 to 13. For the 6x10 font: 14 rows to 10 and 16
+// columns to 12, the width of two letters
+static UInt16 smallRow(korean_t *korean, UInt16 glyph, int row) {
+  UInt16 bits = 0, out = 0;
+  int i;
+
+  if (row >= 10) return 0;
+  for (i = (row * 14 + 9) / 10; i < ((row + 1) * 14 + 9) / 10; i++) bits |= glyphRow(korean, glyph, i);
+  for (i = 0; i < GLYPH_SIZE; i++) {
+    if (bits & (0x8000 >> i)) out |= 0x8000 >> (i * 12 / GLYPH_SIZE);
+  }
+  return out;
+}
+
 static void destroyFont(FontTypeV2 *f) {
   int i;
 
@@ -101,8 +121,8 @@ static void destroyFont(FontTypeV2 *f) {
 static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
   FontTypeV2 *f;
   UInt8 *low, *dbl;
-  UInt16 glyph, bits, next;
-  Int16 ascent, height;
+  UInt16 glyph, bits, next, (*getRow)(korean_t *, UInt16, int);
+  Int16 ascent, height, top, lowTop, width;
   int i, row, col, y;
   Boolean bold = style == 1 || style == 3;
   FontPtr current = FntGetFontPtr();
@@ -116,12 +136,25 @@ static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
     height = ((FontTypeV2 *)current)->fRectHeight;
   }
 
+  // syllables end one row below the baseline. The monospaced fonts have no
+  // descent, so there they are in the middle of the line
+  top = style < FIRST_MONO ? ascent * 2 - 13 : height - 7;
+  lowTop = style < FIRST_MONO ? ascent - 7 : (height - 7) / 2;
+  width = GLYPH_SIZE / 2;
+  getRow = glyphRow;
+  if (style == STYLE_SMALL) {
+    top = height - 5;
+    lowTop = (height - 5) / 2;
+    width = 6;
+    getRow = smallRow;
+  }
+
   if ((f = sys_calloc(1, sizeof(FontTypeV2))) == NULL) return NULL;
   f->v = 2;
   f->fontType = 0x9200;
   f->firstChar = FIRST_TRAIL;
   f->lastChar = LAST_TRAIL;
-  f->maxWidth = f->fRectWidth = GLYPH_SIZE / 2;
+  f->maxWidth = f->fRectWidth = width;
   f->fRectHeight = height;
   f->ascent = ascent;
   f->descent = height - ascent;
@@ -155,26 +188,25 @@ static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
 
   for (i = 0; i < NUM_TRAILS; i++) {
     f->column[i] = i * 8;
-    f->width[i] = GLYPH_SIZE / 2;
-    f->totalWidth += GLYPH_SIZE / 2;
+    f->width[i] = width;
+    f->totalWidth += width;
     glyph = glyphIndex(korean, lead, FIRST_TRAIL + i);
     if (glyph == 0) continue;
 
     for (row = 0; row < GLYPH_SIZE; row++) {
-      // syllables end one row below the baseline
-      y = ascent * 2 - 13 + row;
+      y = top + row;
       if (y < 0 || y >= height * 2) continue;
-      bits = glyphRow(korean, glyph, row);
+      bits = getRow(korean, glyph, row);
       if (bold) bits |= bits >> 1;
       dbl[y * f->pitch[1] + i * 2] = bits >> 8;
       dbl[y * f->pitch[1] + i * 2 + 1] = bits & 0xFF;
     }
 
     for (row = 0; row < GLYPH_SIZE; row += 2) {
-      y = ascent - 7 + row / 2;
+      y = lowTop + row / 2;
       if (y < 0 || y >= height) continue;
-      bits = glyphRow(korean, glyph, row);
-      next = glyphRow(korean, glyph, row + 1);
+      bits = getRow(korean, glyph, row);
+      next = getRow(korean, glyph, row + 1);
       for (col = 0; col < 8; col++) {
         if (((bits | next) >> (14 - col * 2)) & 3) low[y * f->pitch[0] + i] |= 0x80 >> col;
       }

@@ -16,12 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q libsdl2-dev libunicorn-dev gcc-m68k-linux-gnu binutils-m68k-linux-gnu xvfb xdotool imagemagick
+        run: sudo apt-get update -q && sudo apt-get install -y -q libsdl2-dev libunicorn-dev gcc-m68k-linux-gnu binutils-m68k-linux-gnu python3-pil xvfb xdotool imagemagick
       - run: make -C src
       - run: tests/pc/build_test_prc.sh
       - run: |
           for a in Test68K TestHangul; do PALM_LANG=ko_KR.UTF-8 tests/pc/run_prc.sh tests/pc/out/$a.prc 8; done
-      - run: make -C src/MemoPad && tests/pc/test_typing.py
+      - run: make -C src/MemoPad && tests/pc/test_typing.py && tests/pc/test_fonts.py
       - name: Sony HR check (known gap, does not fail the build)
         run: tests/pc/run_prc.sh tests/pc/out/TestSonyHR.prc 8 || true
       - uses: actions/upload-artifact@v4

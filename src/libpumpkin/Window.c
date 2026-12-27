@@ -777,8 +777,9 @@ void WinSetClipingBounds(WinHandle wh, const RectangleType *rP) {
       y1 = y1 << 1;
       x2 = x2 << 1;
       y2 = y2 << 1;
-      if (x2 > x1) x2++;
-      if (y2 > y1) y2++;
+      // also when the region is one unit wide or high: that is two pixels
+      if (rP->extent.x > 0) x2++;
+      if (rP->extent.y > 0) y2++;
     }
 
     debug(DEBUG_TRACE, "Window", "WinSetClipingBounds (%d,%d,%d,%d) -> (%d,%d,%d,%d)",

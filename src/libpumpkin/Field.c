@@ -856,12 +856,34 @@ void FldRecalculateField(FieldType *fldP, Boolean redraw) {
   OUTV;
 }
 
+// Changes the bounds or the font of a field and draws it again if it was
+// visible. FldEraseField clears the visible flag, so it is remembered here.
+static void FldChange(FieldType *fldP, const RectangleType *rP, FontID fontID) {
+  Boolean visible = fldP->attr.visible;
+  UInt16 rows;
+
+  if (visible) {
+    FldEraseField(fldP);
+  }
+  if (rP) {
+    MemMove(&fldP->rect, rP, sizeof(RectangleType));
+  }
+  fldP->fontID = fontID;
+  FldRecalculateField(fldP, false);
+  if (visible) {
+    // the text can have fewer lines now: do not stay below its end
+    rows = FldGetVisibleLines(fldP);
+    if (fldP->top + rows > fldP->totalLines) {
+      fldP->top = fldP->totalLines > rows ? fldP->totalLines - rows : 0;
+    }
+    FldDrawField(fldP);
+  }
+}
+
 void FldSetBounds(FieldType *fldP, const RectangleType *rP) {
   IN;
   if (fldP && rP) {
-    FldEraseField(fldP);
-    MemMove(&fldP->rect, rP, sizeof(RectangleType));
-    FldRecalculateField(fldP, true);
+    FldChange(fldP, rP, fldP->fontID);
   }
   OUTV;
 }
@@ -869,11 +891,7 @@ void FldSetBounds(FieldType *fldP, const RectangleType *rP) {
 void FldSetFont(FieldType *fldP, FontID fontID) {
   IN;
   if (fldP) {
-    if (fldP->attr.visible) {
-      FldEraseField(fldP);
-    }
-    fldP->fontID = fontID;
-    FldRecalculateField(fldP, true);
+    FldChange(fldP, NULL, fontID);
   }
   OUTV;
 }
