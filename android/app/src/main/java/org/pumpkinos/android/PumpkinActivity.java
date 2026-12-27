@@ -10,6 +10,9 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -244,12 +247,42 @@ public class PumpkinActivity extends SDLActivity {
         return clean + ext;
     }
 
+    // Back is the Palm Home button; pressed again within two seconds it closes
+    // PumpkinOS.
+    private static final long BACK_AGAIN_MS = 2000;
+    private long lastBack = -BACK_AGAIN_MS;
+    private boolean closing;
+    private Toast backToast;
+
+    // Returns true if this press closes the app and must not reach PumpkinOS.
+    private boolean backPressed() {
+        long now = SystemClock.uptimeMillis();
+        if (closing) return true;
+        if (now - lastBack >= BACK_AGAIN_MS) {
+            lastBack = now;
+            backToast = Toast.makeText(this, R.string.back_again, Toast.LENGTH_SHORT);
+            backToast.show();
+            return false;
+        }
+        closing = true;
+        if (backToast != null) backToast.cancel();
+        Log.i(TAG, "closing");
+        // PumpkinOS stops its apps and saves the preferences, SDL_main returns
+        // and SDL finishes this activity. If that hangs, close anyway.
+        SDLActivity.nativeSendQuit();
+        new Handler(Looper.getMainLooper()).postDelayed(this::finishAndRemoveTask, 4000);
+        return true;
+    }
+
     // SDL leaves the volume keys to Android. PumpkinOS uses them as the Palm
     // scroll up and down buttons instead, so they don't change the volume
     // while PumpkinOS is in front.
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && backPressed()) {
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
             try {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -273,6 +306,8 @@ public class PumpkinActivity extends SDLActivity {
             // not registered
         }
         super.onDestroy();
+        // the native code is not made to start twice in one process
+        if (closing) System.exit(0);
     }
 
     private static void sendBattery(Intent intent) {
