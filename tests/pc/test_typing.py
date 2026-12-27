@@ -70,7 +70,9 @@ def run(name, kb, want):
         b = open(f, "rb").read()
         recs.append((os.path.basename(f), b))
     want_b = want.encode("cp949")
-    ok = any(b.rstrip(b"\0") == want_b for _, b in recs) and "panic" not in p.stdout
+    # Memo Pad may capitalize the first letter, as on a Palm. The second bytes of
+    # CP949 can be letters too, so the text is compared, not the bytes
+    ok = any(b.rstrip(b"\0").decode("cp949", "replace").lower() == want.lower() for _, b in recs) and "panic" not in p.stdout
     print(("PASS" if ok else "FAIL") + f": {name}", flush=True)
     if not ok:
         print("   want", want_b)

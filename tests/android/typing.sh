@@ -8,8 +8,8 @@ hex() { python3 -c "import sys; print(sys.argv[1].encode('utf-16-be').hex())" "$
 ime() { adb shell am broadcast -a test.ime -e do "'$1'" >/dev/null; sleep 0.4; }
 compose() { for t in "$@"; do ime "c=$(hex "$t")"; done; }
 memos() { as "cat files/pumpkin/vfs/app_storage/MemoDB_*/*.00" | python3 -c "
-import sys; print([m.decode('cp949','replace') for m in sys.stdin.buffer.read().split(b'\0') if m])"; }
-check() { local got; got=$(memos); case "$got" in *"'$2'"*) echo "PASS: $1";; *) echo "FAIL: $1: want $2, got $got"; RC=1;; esac; }
+import sys; print([m.decode('cp949','replace').lower() for m in sys.stdin.buffer.read().split(b'\0') if m])"; }
+check() { local got; got=$(memos); case "$got" in *"'${2,,}'"*) echo "PASS: $1";; *) echo "FAIL: $1: want $2, got $got"; RC=1;; esac; }
 W=1080; read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')
 UP=0
 tap() { # Palm coordinates on the 320x532 screen, moved up by UP host pixels
