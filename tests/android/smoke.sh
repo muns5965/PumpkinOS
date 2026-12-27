@@ -19,5 +19,7 @@ adb shell am start -W -n $P/.PumpkinActivity; sleep 25
 adb exec-out screencap -p > shots/test68k.png; alive "68K test app is running"
 adb logcat -d > shots/logcat.txt
 as "ls files/pumpkin files/pumpkin/vfs/app_storage"
-grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/logcat.txt | head -20 && RC=1
+if grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/logcat.txt; then echo "FAIL: crash in the log"; RC=1; else echo "PASS: no crash in the log"; fi
+as "cat files/pumpkin/crash.log"
+python3 tests/android/check_screens.py shots "$(dirname "$PRC")/Test68K.png" || RC=1
 exit $RC
