@@ -158,6 +158,7 @@ rm -rf "$APP/assets/pumpkin/vfs/app_card/PALM/Programs"
 rm -rf "$APP/java/org/libsdl"
 mkdir -p "$APP/java/org/libsdl"
 cp -R "$SDL2/android-project/app/src/main/java/org/libsdl/app" "$APP/java/org/libsdl/"
+patch -s "$APP/java/org/libsdl/app/SDLActivity.java" android/SDLActivity.patch
 
 echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 

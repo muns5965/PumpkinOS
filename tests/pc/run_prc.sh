@@ -6,6 +6,7 @@
 #
 # Each x,y is a tap on the 320x544 screen after the app is up. Extra databases:
 # EXTRA="a.pdb b.pdb". The phone's language: PALM_LANG=ko_KR.UTF-8. Results: tests/pc/out/<file>.png and <file>.log.
+# TYPING=file feeds keyboard and pen events, see typing.c.
 # Exit code: 0 the app started and kept running, 1 it did not, 2 usage.
 set -u
 PRC=${1:-}; SECS=${2:-6}; shift; shift
@@ -21,9 +22,10 @@ NAME=$(head -c 32 "$PRC" | tr -d '\000')
 sed -e "s/fullscreen = true/fullscreen = false/" -e "s/dia_trim = 12/dia_trim = 0/" \
     -e "s/^  mode     = 1,/  mode     = 1, launcher = \"$NAME\",/" \
     "$ROOT/script/pumpkin_android.lua" > "$RUN/script/run.lua"
+if [ -n "${TYPING:-}" ]; then cc -shared -fPIC -o "$OUT/typing.so" "$HERE/typing.c" -ldl -lSDL2 || exit 2; fi
 cat > "$RUN/go.sh" <<EOF
 cd "$RUN"
-LANG=${PALM_LANG:-en_US.UTF-8} LD_LIBRARY_PATH=./bin SDL_AUDIODRIVER=dummy "$ROOT/pumpkin" -d 1 -f "$RUN/run.log" -s libscriptlua ./script/run.lua & P=\$!
+env ${TYPING:+LD_PRELOAD=$OUT/typing.so} ${TYPING:+PUMPKIN_TYPING=$TYPING} LANG=${PALM_LANG:-en_US.UTF-8} LD_LIBRARY_PATH=./bin SDL_AUDIODRIVER=dummy "$ROOT/pumpkin" -d 1 -f "$RUN/run.log" -s libscriptlua ./script/run.lua & P=\$!
 sleep $SECS
 for t in $*; do xdotool mousemove \$((40+\${t%,*})) \$((28+\${t#*,})) mousedown 1; sleep .2; xdotool mouseup 1; sleep 1; done
 import -window root -crop 320x544+40+28 +repage "$OUT/$ID.png"

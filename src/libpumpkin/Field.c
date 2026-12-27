@@ -10,6 +10,7 @@ static void nop(Err err);
 #include "bytes.h"
 #include "vfs.h"
 #include "pumpkin.h"
+#include "navigator.h"
 #include "debug.h"
 
 /*
@@ -61,6 +62,7 @@ typedef struct {
   UInt16 penDownX, penDownY;
   FieldType auxField;
   char buf[256];
+  UInt16 rejected; // typed characters that did not fit, see FldHandleEvent
 } fld_module_t;
 
 static void nop(Err err) {
@@ -297,7 +299,7 @@ static void FldRenderField(FieldType *fldP, Boolean setPos, Boolean draw, UInt16
         if (!posFound && setPos && module->penDownY >= y && module->penDownY < y + th && module->penDownX >= x && module->penDownX < x + tw) {
           wtof = FntWidthToOffset(&fldP->text[i], n, module->penDownX - x, NULL, &w);
           insPtEnable = FldCheckInsPt(fldP, x, y, w, th, row, bottom);
-          fldP->pos = i + wtof - 1;
+          fldP->pos = i + wtof;
           posFound = true;
         }
 
@@ -616,13 +618,34 @@ static Boolean deleteSelection(FieldType *fldP) {
   Boolean r = false;
 
   if (fldP->selFirstPos < fldP->selLastPos) {
+    // this also moves the insertion point to where the selection was
     FldDelete(fldP, fldP->selFirstPos, fldP->selLastPos);
-    FldSetInsertionPoint(fldP, fldP->selFirstPos);
     FldSetSelection(fldP, 0, 0);
     r = true;
   }
 
   return r;
+}
+
+// Moves the insertion point one character, whatever its size in bytes.
+static void FldMoveInsPt(FieldType *fldP, Boolean right) {
+  UInt16 pos;
+
+  if (fldP->selFirstPos < fldP->selLastPos) {
+    pos = right ? fldP->selLastPos : fldP->selFirstPos;
+    FldSetSelection(fldP, 0, 0);
+  } else if (fldP->text == NULL) {
+    return;
+  } else if (right) {
+    if (fldP->pos >= fldP->textLen) return;
+    pos = fldP->pos + TxtGetNextChar(fldP->text, fldP->pos, NULL);
+  } else {
+    if (fldP->pos == 0) return;
+    pos = fldP->pos - TxtGetPreviousChar(fldP->text, fldP->pos, NULL);
+  }
+  fldP->pos = pos;
+  FldSetScrollPosition(fldP, pos);
+  FldRenderField(fldP, false, fldP->attr.visible, 0, NULL, NULL);
 }
 
 static void FldGrabFocusEx(FieldType *fldP, Boolean setPos) {
@@ -637,6 +660,8 @@ Boolean FldHandleEvent(FieldType *fldP, EventType *eventP) {
   fld_module_t *module = (fld_module_t *)pumpkin_get_local_storage(fld_key);
   EventType event;
   Char c;
+  Char chars[3];
+  UInt16 n;
   Boolean handled = false;
 
   IN;
@@ -644,13 +669,41 @@ Boolean FldHandleEvent(FieldType *fldP, EventType *eventP) {
     debug(DEBUG_TRACE, PALMOS_MODULE, "FldHandleEvent %s", EvtGetEventName(eventP->eType));
     switch (eventP->eType) {
       case keyDownEvent:
+        // the arrow keys of a keyboard, or left and right on a 5-way navigator
+        if (fldP->attr.usable && fldP->attr.editable && fldP->attr.hasFocus && eventP->data.keyDown.chr == vchrNavChange) {
+          if ((eventP->data.keyDown.keyCode & (navChangeLeft | navBitLeft)) == (navChangeLeft | navBitLeft)) {
+            FldMoveInsPt(fldP, false);
+            handled = true;
+          } else if ((eventP->data.keyDown.keyCode & (navChangeRight | navBitRight)) == (navChangeRight | navBitRight)) {
+            FldMoveInsPt(fldP, true);
+            handled = true;
+          }
+          if (handled) {
+            module->rejected = 0;
+            break;
+          }
+        }
         if (fldP->attr.usable && fldP->attr.editable && (fldP->attr.hasFocus || fldP->selFirstPos < fldP->selLastPos) &&
             !(eventP->data.keyDown.modifiers & commandKeyMask)) {
           switch (eventP->data.keyDown.chr) {
             case '\b':
-              if (!deleteSelection(fldP)) {
-                FldDelete(fldP, fldP->pos - 1, fldP->pos);
+              if (deleteSelection(fldP)) {
+                module->rejected = 0;
+              } else if (module->rejected > 0) {
+                // the keyboard takes back a character that did not fit
+                module->rejected--;
+              } else if (fldP->text && fldP->pos > 0) {
+                n = TxtGetPreviousChar(fldP->text, fldP->pos, NULL);
+                FldDelete(fldP, fldP->pos - n, fldP->pos);
               }
+              break;
+            case leftArrowChr:
+              FldMoveInsPt(fldP, false);
+              module->rejected = 0;
+              break;
+            case rightArrowChr:
+              FldMoveInsPt(fldP, true);
+              module->rejected = 0;
               break;
             case '\r':
               debug(DEBUG_TRACE, PALMOS_MODULE, "FldHandleEvent CR");
@@ -666,9 +719,14 @@ Boolean FldHandleEvent(FieldType *fldP, EventType *eventP) {
             default:
               if (eventP->data.keyDown.chr >= 32) {
                 deleteSelection(fldP);
-                c = eventP->data.keyDown.chr;
-                debug(DEBUG_TRACE, PALMOS_MODULE, "FldHandleEvent key %d", c);
-                FldInsert(fldP, &c, 1);
+                n = TxtSetNextChar(chars, 0, eventP->data.keyDown.chr);
+                debug(DEBUG_TRACE, PALMOS_MODULE, "FldHandleEvent key 0x%04X", eventP->data.keyDown.chr);
+                if (fldP->textLen + n > fldP->maxChars) {
+                  module->rejected++;
+                } else {
+                  module->rejected = 0;
+                  FldInsert(fldP, chars, n);
+                }
               }
               break;
           }
@@ -1018,8 +1076,8 @@ void FldSetInsPtPosition(FieldType *fldP, UInt16 pos) {
 
   fldP = FldCheckField(fldP);
   if (fldP && fldP->magic == FIELD_MAGIC) {
-    if (pos >= fldP->textLen) {
-      pos = fldP->textLen > 0 ? fldP->textLen - 1 : 0;
+    if (pos > fldP->textLen) {
+      pos = fldP->textLen;
     }
     FldSetInsertionPoint(fldP, pos);
     FldSetScrollPosition(fldP, pos);
@@ -1033,6 +1091,9 @@ void FldSetInsertionPoint(FieldType *fldP, UInt16 pos) {
   // If pos indicates a position beyond the end of the text in the field, the insertion point is set to the end of the field’s text.
 
   if (fldP) {
+    if (pos > fldP->textLen) pos = fldP->textLen;
+    // never inside a two byte character
+    if (fldP->text && pos < fldP->textLen) pos = TxtGetTruncationOffset(fldP->text, pos);
     fldP->pos = pos;
     FldRenderField(fldP, false, false, 0, NULL, NULL);
   }
@@ -1288,7 +1349,8 @@ Boolean FldInsert(FieldType *fldP, const Char *insertChars, UInt16 insertLen) {
       deleteLen = fldP->selLastPos - fldP->selFirstPos;
       availableLen = fldP->maxChars - fldP->textLen + deleteLen;
       if (insertLen > availableLen) {
-        insertLen = availableLen;
+        // whole characters only
+        insertLen = TxtGetTruncationOffset(insertChars, availableLen);
       }
       debug(DEBUG_TRACE, PALMOS_MODULE, "FldInsert %d chars", insertLen);
 
@@ -1322,7 +1384,8 @@ Boolean FldInsert(FieldType *fldP, const Char *insertChars, UInt16 insertLen) {
       // check if new text fits into the field
       availableLen = fldP->maxChars - fldP->textLen;
       if (insertLen > availableLen) {
-        insertLen = availableLen;
+        // whole characters only
+        insertLen = TxtGetTruncationOffset(insertChars, availableLen);
       }
       debug(DEBUG_TRACE, PALMOS_MODULE, "FldInsert %d chars", insertLen);
 

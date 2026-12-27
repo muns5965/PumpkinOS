@@ -53,4 +53,5 @@ if grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/app.log |
 grep -iE "SDL|pumpkin" shots/logcat.txt | grep -E " [WE] " | head -20
 as "cat files/pumpkin/crash.log"
 python3 tests/android/check_screens.py shots "$(dirname "$PRC")" Test68K TestHangul || RC=1
+bash tests/android/typing.sh "$(dirname "$APK")/test-keyboard.apk" || RC=1
 exit $RC

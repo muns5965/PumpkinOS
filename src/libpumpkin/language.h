@@ -6,6 +6,8 @@ typedef struct {
   UInt32 (*nextChar)(UInt8 *s, UInt32 i, UInt32 len, UInt32 *w, void *data);
   UInt8 (*mapChar)(UInt32 w, FontType **f, void *data);
   void (*finish)(void *data);
+  // optional: the character code for a Unicode code point, 0 if there is none
+  UInt32 (*fromUnicode)(UInt32 cp, void *data);
   void *data;
 } language_t;
 

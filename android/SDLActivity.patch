@@ -1,0 +1,31 @@
+--- a/SDLActivity.java	2026-12-27 13:52:58.846800962 +0900
++++ b/SDLActivity.java	2026-12-27 13:52:58.848570321 +0900
+@@ -2020,10 +2020,18 @@
+            }
+         }
+ 
++        // PumpkinOS: this buffer has only the text typed since the last tap. What
++        // is deleted beyond its start is in the Palm application's text.
++        final Editable content = getEditable();
++        final int before = content == null ? 0 : Math.max(0, Selection.getSelectionStart(content));
++
+         if (!super.deleteSurroundingText(beforeLength, afterLength)) {
+             return false;
+         }
+         updateText();
++        for (int i = before; i < beforeLength; i++) {
++            nativeGenerateScancodeForUnichar('\b');
++        }
+         return true;
+     }
+ 
+@@ -2062,7 +2070,8 @@
+                     }
+                 }
+                 /* Higher code points don't generate simulated scancodes */
+-                if (codePoint < 128) {
++                /* PumpkinOS: a line feed goes with the text, or it would arrive before it */
++                if (codePoint < 128 && codePoint != '\n') {
+                     nativeGenerateScancodeForUnichar((char)codePoint);
+                 }
+                 offset += Character.charCount(codePoint);

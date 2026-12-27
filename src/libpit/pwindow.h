@@ -57,7 +57,9 @@ extern "C" {
 #define WINDOW_KEY_CUSTOM     0x100
 // a character typed on a host keyboard, in the Palm character set: the low
 // byte is the character, so one above 0x7F doesn't read as a special key
-#define WINDOW_KEY_CHAR       0x200
+// a character typed on a host keyboard: this flag and the Unicode code point
+#define WINDOW_KEY_CHAR       0x200000
+#define WINDOW_KEY_CHAR_MASK  0x1FFFFF
 
 typedef void *window_t;
 typedef struct texture_t texture_t;

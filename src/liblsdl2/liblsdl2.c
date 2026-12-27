@@ -66,7 +66,7 @@ typedef struct {
   void (*drop_callback)(char *filename, void *data);
   void *drop_data;
   // characters from SDL_TEXTINPUT, returned as key down/up pairs
-  uint8_t textq[64];
+  uint32_t textq[64];
   int textq_n, textq_i, textq_up;
   int text_on;
 } libsdl_window_t;
@@ -420,26 +420,6 @@ static int map_button(libsdl_window_t *window, SDL_Event *ev) {
   return 0;
 }
 
-// Unicode to the Palm OS character set (Windows-1252 compatible); 0 if the
-// character has no Palm equivalent.
-static uint8_t unicode_to_palm(uint32_t cp) {
-  static const struct { uint16_t u; uint8_t c; } cp1252[] = {
-    { 0x20AC, 0x80 }, { 0x201A, 0x82 }, { 0x0192, 0x83 }, { 0x201E, 0x84 }, { 0x2026, 0x85 },
-    { 0x2020, 0x86 }, { 0x2021, 0x87 }, { 0x02C6, 0x88 }, { 0x2030, 0x89 }, { 0x0160, 0x8A },
-    { 0x2039, 0x8B }, { 0x0152, 0x8C }, { 0x017D, 0x8E }, { 0x2018, 0x91 }, { 0x2019, 0x92 },
-    { 0x201C, 0x93 }, { 0x201D, 0x94 }, { 0x2022, 0x95 }, { 0x2013, 0x96 }, { 0x2014, 0x97 },
-    { 0x02DC, 0x98 }, { 0x2122, 0x99 }, { 0x0161, 0x9A }, { 0x203A, 0x9B }, { 0x0153, 0x9C },
-    { 0x017E, 0x9E }, { 0x0178, 0x9F }, { 0, 0 }
-  };
-  int i;
-
-  if (cp >= 0xA0 && cp <= 0xFF) return (uint8_t)cp;
-  for (i = 0; cp1252[i].u; i++) {
-    if (cp1252[i].u == cp) return cp1252[i].c;
-  }
-  return 0;
-}
-
 // While the host keyboard is open, printable characters come only from the
 // text it commits, in order; key events still bring backspace, enter and the
 // arrows. Otherwise (desktop) text events are ignored and key events carry
@@ -452,26 +432,25 @@ static int printable_key(int key) {
   return key >= 32 && key < 127;
 }
 
-// Text typed on a host keyboard (the Android on-screen keyboard)
+// Text typed on a host keyboard (the Android on-screen keyboard), as Unicode:
+// only the application knows its character set
 static void text_input(libsdl_window_t *window, char *s) {
   uint8_t *u = (uint8_t *)s;
   uint32_t cp;
-  uint8_t c;
 
   if (!text_mode(window)) return;
 
   while (*u) {
-    if (u[0] < 0x80) { cp = u[0]; u++; if (cp < 32 || cp == 127) continue; }
+    if (u[0] < 0x80) { cp = u[0]; u++; if ((cp < 32 && cp != '\n') || cp == 127) continue; }
     else if ((u[0] & 0xE0) == 0xC0 && u[1]) { cp = ((u[0] & 0x1F) << 6) | (u[1] & 0x3F); u += 2; }
     else if ((u[0] & 0xF0) == 0xE0 && u[1] && u[2]) { cp = ((u[0] & 0x0F) << 12) | ((u[1] & 0x3F) << 6) | (u[2] & 0x3F); u += 3; }
-    else if ((u[0] & 0xF8) == 0xF0 && u[1] && u[2] && u[3]) { cp = 0x10000; u += 4; }
+    else if ((u[0] & 0xF8) == 0xF0 && u[1] && u[2] && u[3]) { cp = ((u[0] & 0x07) << 18) | ((u[1] & 0x3F) << 12) | ((u[2] & 0x3F) << 6) | (u[3] & 0x3F); u += 4; }
     else { u++; continue; }
-    if ((c = cp < 0x80 ? (uint8_t)cp : unicode_to_palm(cp)) != 0) {
-      if (window->textq_i == window->textq_n) window->textq_i = window->textq_n = 0;
-      if (window->textq_n < (int)sizeof(window->textq)) window->textq[window->textq_n++] = c;
-    } else {
-      debug(DEBUG_INFO, "SDL", "no Palm character for U+%04X", cp);
-    }
+    // JNI strings have characters above U+FFFF as two surrogates. They are one
+    // character (and one backspace) to the keyboard: the second one stands for it
+    if (cp >= 0xD800 && cp <= 0xDBFF) continue;
+    if (window->textq_i == window->textq_n) window->textq_i = window->textq_n = 0;
+    if (window->textq_n < (int)(sizeof(window->textq) / sizeof(window->textq[0]))) window->textq[window->textq_n++] = cp;
   }
 }
 
@@ -480,10 +459,8 @@ static int libsdl_event2(libsdl_window_t *window, int wait, int *arg1, int *arg2
   int has_ev, r = 0;
 
   if (window->textq_i < window->textq_n) {
-    *arg1 = window->textq[window->textq_i];
-    // characters above 0x7F share their codes with the special keys
-    // (0x92 is WINDOW_KEY_F2, a hard button): mark them as characters
-    if (*arg1 >= 0x80) *arg1 |= WINDOW_KEY_CHAR;
+    // marked as a character: some codes are also those of special keys
+    *arg1 = window->textq[window->textq_i] | WINDOW_KEY_CHAR;
     *arg2 = 0;
     if (!window->textq_up) {
       window->textq_up = 1;

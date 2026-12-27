@@ -9,13 +9,18 @@ import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.view.DisplayCutout;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
 import java.io.File;
@@ -74,6 +79,11 @@ public class PumpkinActivity extends SDLActivity {
             setIntent(new Intent(Intent.ACTION_MAIN));
         }
         super.onCreate(savedInstanceState);
+        getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(this::moveForKeyboard);
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
+            v.post(this::moveForKeyboard);
+            return v.onApplyWindowInsets(insets);
+        });
         // sticky: the current state is delivered right away, then each change
         sendBattery(registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
     }
@@ -273,6 +283,41 @@ public class PumpkinActivity extends SDLActivity {
         new Handler(Looper.getMainLooper()).postDelayed(this::finishAndRemoveTask, 4000);
         return true;
     }
+
+    // A tap moves the Palm insertion point, so the character being composed is
+    // finished where it is and the keyboard starts again with empty text.
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN && mTextEdit != null && isScreenKeyboardShown()) {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            imm.restartInput(mTextEdit);
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    // While the keyboard is open, the Palm screen moves up over the empty strip
+    // above it, as far as the camera cutout, so that less of it is covered.
+    private void moveForKeyboard() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || mSurface == null) return;
+        WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+        float up = 0;
+        if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
+            int w = mSurface.getWidth(), h = mSurface.getHeight();
+            int covered = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            float screen = Math.min(h, w * PALM_HEIGHT / PALM_WIDTH);
+            float strip = (h - screen) / 2;
+            DisplayCutout cutout = insets.getDisplayCutout();
+            float room = strip - (cutout == null ? 0 : cutout.getSafeInsetTop());
+            up = Math.max(0, Math.min(room, covered - strip));
+        }
+        if (mSurface.getTranslationY() != -up) {
+            Log.i(TAG, "screen moved up by " + up);
+            mSurface.setTranslationY(-up);
+        }
+    }
+
+    // the whole screen with the dock, as in script/pumpkin_android.lua
+    private static final float PALM_WIDTH = 320, PALM_HEIGHT = 532;
 
     // SDL leaves the volume keys to Android. PumpkinOS uses them as the Palm
     // scroll up and down buttons instead, so they don't change the volume

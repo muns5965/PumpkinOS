@@ -25,7 +25,9 @@
 #define NUM_STYLES   4
 
 typedef struct {
-  MemHandle h;
+  MemHandle h, hu;
+  UInt8 *unicode;
+  UInt32 numUnicode;
   UInt8 *index;
   UInt8 *glyphs;
   // one font for each text style and lead byte, made when first drawn
@@ -195,6 +197,24 @@ static UInt8 mapChar(UInt32 w, FontType **f, void *data) {
   return w & 0xFF;
 }
 
+// ASCII is handled by the caller. Accented Latin letters are not in CP949:
+// their Palm codes would be taken for the first byte of a syllable.
+static UInt32 fromUnicode(UInt32 cp, void *data) {
+  korean_t *korean = (korean_t *)data;
+  UInt32 lo = 0, hi = korean->numUnicode, mid, u;
+  UInt8 *p;
+
+  while (lo < hi) {
+    mid = (lo + hi) / 2;
+    p = &korean->unicode[mid * 4];
+    u = (p[0] << 8) | p[1];
+    if (u == cp) return (p[2] << 8) | p[3];
+    if (u < cp) lo = mid + 1; else hi = mid;
+  }
+
+  return 0;
+}
+
 static void finish(void *data) {
   korean_t *korean = (korean_t *)data;
   int i, j;
@@ -204,6 +224,10 @@ static void finish(void *data) {
       for (j = 0; j < NUM_LEADS; j++) {
         if (korean->f[i][j]) destroyFont(korean->f[i][j]);
       }
+    }
+    if (korean->hu) {
+      MemHandleUnlock(korean->hu);
+      DmReleaseResource(korean->hu);
     }
     MemHandleUnlock(korean->h);
     DmReleaseResource(korean->h);
@@ -224,6 +248,11 @@ Err LanguageSet(language_t *lang) {
 
   korean->index = MemHandleLock(korean->h);
   korean->glyphs = korean->index + NUM_LEADS * NUM_TRAILS * 2;
+  if ((korean->hu = DmGetResource('hgul', 2)) != NULL) {
+    korean->numUnicode = MemHandleSize(korean->hu) / 4;
+    korean->unicode = MemHandleLock(korean->hu);
+  }
+  lang->fromUnicode = fromUnicode;
   lang->nextChar = nextChar;
   lang->mapChar = mapChar;
   lang->finish = finish;

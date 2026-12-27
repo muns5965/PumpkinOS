@@ -16,6 +16,7 @@ jobs:
       - run: tests/pc/build_test_prc.sh
       - run: |
           for a in Test68K TestHangul; do PALM_LANG=ko_KR.UTF-8 tests/pc/run_prc.sh tests/pc/out/$a.prc 8; done
+      - run: make -C src/MemoPad && tests/pc/test_typing.py
       - name: Sony HR check (known gap, does not fail the build)
         run: tests/pc/run_prc.sh tests/pc/out/TestSonyHR.prc 8 || true
       - uses: actions/upload-artifact@v4
@@ -47,6 +48,9 @@ jobs:
           unzip -p $APK assets/pumpkin/script/pumpkin_android.lua | grep '^greydepth'
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs $APK | grep SHA-256
           sha256sum $APK
+      - run: tests/android/ime/build.sh keyboard/test-keyboard.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: test-keyboard, path: keyboard }
       - uses: actions/upload-artifact@v4
         with: { name: PumpkinOS-debug-apk, path: android/app/build/outputs/apk/debug/app-debug.apk }
   emulator:
@@ -59,6 +63,8 @@ jobs:
         with: { name: PumpkinOS-debug-apk, path: apk }
       - uses: actions/download-artifact@v4
         with: { name: pc-test, path: prc }
+      - uses: actions/download-artifact@v4
+        with: { name: test-keyboard, path: apk }
       - run: sudo apt-get install -y -q python3-numpy python3-pil
       - name: KVM
         run: |

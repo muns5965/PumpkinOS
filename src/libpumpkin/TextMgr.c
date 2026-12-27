@@ -430,9 +430,9 @@ Boolean TxtWordBounds(const Char *inText, UInt32 inLength, UInt32 inOffset, UInt
 }
 
 WChar TxtUpperChar(WChar inChar) {
-  return sys_toupper(inChar);
+  return inChar > 0xFF ? inChar : sys_toupper(inChar);
 }
 
 WChar TxtLowerChar(WChar inChar) {
-  return sys_tolower(inChar);
+  return inChar > 0xFF ? inChar : sys_tolower(inChar);
 }

@@ -436,6 +436,7 @@ int pumpkin_httpd_status(pumpkin_httpd_t *h);
 
 UInt32 pumpkin_next_char(UInt8 *s, UInt32 i, UInt32 len, UInt32 *w);
 UInt8 pumpkin_map_char(UInt32 w, FontType **f);
+UInt32 pumpkin_from_unicode(UInt32 cp);
 
 UInt32 pumpkin_s2id(UInt32 *ID, char *s);
 char *pumpkin_id2s(UInt32 ID, char *s);
