@@ -12,6 +12,7 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 # what is on top of the app, for reading a failure in the log
 top() { adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | sort -u
   adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null; adb shell cat /data/local/tmp/ui.xml | grep -o 'text="[^"]\+"' | head; }
+if [ -f signing/old.apk ]; then bash tests/android/sign.sh signing/old.apk "$APK" signing/next.apk signing/memo.pdb || RC=1; fi
 # over an earlier build that has already run, as on a phone
 if [ -f old/app-debug.apk ]; then
   adb install -r --abi arm64-v8a old/app-debug.apk && adb shell am start -W -n $P/.PumpkinActivity >/dev/null; sleep 15
