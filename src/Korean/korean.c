@@ -1,0 +1,233 @@
+#include <PalmOS.h>
+
+#include "sys.h"
+#include "pumpkin.h"
+#include "language.h"
+#include "debug.h"
+
+// Korean text in CP949 (EUC-KR and its extension to all 11172 syllables).
+// It is chosen when the host's language is Korean, or in Preferences,
+// "Formats", "Korea". ASCII keeps the Palm fonts.
+//
+// The font is Neo Dunggeunmo, converted by gen_hangul.py. Its licence is in
+// licenses/NeoDunggeunmo-OFL.txt.
+
+#define FIRST_LEAD   0x81
+#define LAST_LEAD    0xFE
+#define FIRST_TRAIL  0x41
+#define LAST_TRAIL   0xFE
+#define NUM_LEADS    (LAST_LEAD - FIRST_LEAD + 1)
+#define NUM_TRAILS   (LAST_TRAIL - FIRST_TRAIL + 1)
+
+#define GLYPH_SIZE   16
+#define NOT_IN_FONT  0xFFFF
+
+#define NUM_STYLES   4
+
+typedef struct {
+  MemHandle h;
+  UInt8 *index;
+  UInt8 *glyphs;
+  // one font for each text style and lead byte, made when first drawn
+  FontTypeV2 *f[NUM_STYLES][NUM_LEADS];
+} korean_t;
+
+static int fontStyle(FontID font) {
+  switch ((int)font) {
+    case stdFont:       return 0;
+    case boldFont:      return 1;
+    case largeFont:     return 2;
+    case largeBoldFont: return 3;
+  }
+  return -1;
+}
+
+static UInt16 glyphIndex(korean_t *korean, UInt8 lead, UInt8 trail) {
+  UInt8 *p;
+
+  if (lead < FIRST_LEAD || lead > LAST_LEAD || trail < FIRST_TRAIL || trail > LAST_TRAIL) return 0;
+  p = &korean->index[((lead - FIRST_LEAD) * NUM_TRAILS + trail - FIRST_TRAIL) * 2];
+  return (p[0] << 8) | p[1];
+}
+
+static UInt16 glyphRow(korean_t *korean, UInt16 glyph, int row) {
+  UInt8 *p;
+
+  if (glyph == 0) return 0;
+  // a character the font does not have (most Hanja): an empty box
+  if (glyph == NOT_IN_FONT) return row == 1 || row == 13 ? 0x3FFC : (row > 1 && row < 13 ? 0x2004 : 0);
+  p = &korean->glyphs[((glyph - 1) * GLYPH_SIZE + row) * 2];
+  return (p[0] << 8) | p[1];
+}
+
+static void destroyFont(FontTypeV2 *f) {
+  int i;
+
+  for (i = 0; i < 2; i++) {
+    if (f->bmp && f->bmp[i]) BmpDelete(f->bmp[i]);
+  }
+  if (f->bmp) sys_free(f->bmp);
+  if (f->densities) sys_free(f->densities);
+  if (f->pitch) sys_free(f->pitch);
+  if (f->column) sys_free(f->column);
+  if (f->width) sys_free(f->width);
+  sys_free(f);
+}
+
+// The characters with one lead byte as a Palm font whose codes are the trail
+// bytes: a low density bitmap (8x8 characters) and a double density one
+// (16x16), as high as the Palm font of the same style and on its baseline.
+static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
+  FontTypeV2 *f;
+  UInt8 *low, *dbl;
+  UInt16 glyph, bits, next;
+  Int16 ascent, height;
+  int i, row, col, y;
+  Boolean bold = style == 1 || style == 3;
+  FontPtr current = FntGetFontPtr();
+  Err err;
+
+  if (current->v == 1) {
+    ascent = current->ascent;
+    height = current->fRectHeight;
+  } else {
+    ascent = ((FontTypeV2 *)current)->ascent;
+    height = ((FontTypeV2 *)current)->fRectHeight;
+  }
+
+  if ((f = sys_calloc(1, sizeof(FontTypeV2))) == NULL) return NULL;
+  f->v = 2;
+  f->fontType = 0x9200;
+  f->firstChar = FIRST_TRAIL;
+  f->lastChar = LAST_TRAIL;
+  f->maxWidth = f->fRectWidth = GLYPH_SIZE / 2;
+  f->fRectHeight = height;
+  f->ascent = ascent;
+  f->descent = height - ascent;
+  f->rowWords = NUM_TRAILS / 2;
+  f->version = 1;
+  f->densityCount = 2;
+  f->densities = sys_calloc(2, sizeof(FontDensityType));
+  f->pitch = sys_calloc(2, sizeof(uint16_t));
+  f->column = sys_calloc(NUM_TRAILS, sizeof(uint16_t));
+  f->width = sys_calloc(NUM_TRAILS, sizeof(uint8_t));
+  f->bmp = sys_calloc(2, sizeof(BitmapType *));
+  if (!f->densities || !f->pitch || !f->column || !f->width || !f->bmp) {
+    destroyFont(f);
+    return NULL;
+  }
+
+  f->densities[0].density = kDensityLow;
+  f->densities[1].density = kDensityDouble;
+  f->pitch[0] = NUM_TRAILS;
+  f->pitch[1] = NUM_TRAILS * 2;
+  f->bmp[0] = BmpCreate3(NUM_TRAILS * 8, height, 0, kDensityLow, 1, true, 0, NULL, &err);
+  f->bmp[1] = BmpCreate3(NUM_TRAILS * 16, height * 2, 0, kDensityDouble, 1, true, 0, NULL, &err);
+  if (!f->bmp[0] || !f->bmp[1]) {
+    destroyFont(f);
+    return NULL;
+  }
+  low = BmpGetBits(f->bmp[0]);
+  dbl = BmpGetBits(f->bmp[1]);
+  sys_memset(low, 0, f->pitch[0] * height);
+  sys_memset(dbl, 0, f->pitch[1] * height * 2);
+
+  for (i = 0; i < NUM_TRAILS; i++) {
+    f->column[i] = i * 8;
+    f->width[i] = GLYPH_SIZE / 2;
+    f->totalWidth += GLYPH_SIZE / 2;
+    glyph = glyphIndex(korean, lead, FIRST_TRAIL + i);
+    if (glyph == 0) continue;
+
+    for (row = 0; row < GLYPH_SIZE; row++) {
+      // syllables end one row below the baseline
+      y = ascent * 2 - 13 + row;
+      if (y < 0 || y >= height * 2) continue;
+      bits = glyphRow(korean, glyph, row);
+      if (bold) bits |= bits >> 1;
+      dbl[y * f->pitch[1] + i * 2] = bits >> 8;
+      dbl[y * f->pitch[1] + i * 2 + 1] = bits & 0xFF;
+    }
+
+    for (row = 0; row < GLYPH_SIZE; row += 2) {
+      y = ascent - 7 + row / 2;
+      if (y < 0 || y >= height) continue;
+      bits = glyphRow(korean, glyph, row);
+      next = glyphRow(korean, glyph, row + 1);
+      for (col = 0; col < 8; col++) {
+        if (((bits | next) >> (14 - col * 2)) & 3) low[y * f->pitch[0] + i] |= 0x80 >> col;
+      }
+    }
+  }
+
+  return f;
+}
+
+static UInt32 nextChar(UInt8 *s, UInt32 i, UInt32 len, UInt32 *w, void *data) {
+  korean_t *korean = (korean_t *)data;
+
+  // symbol fonts and an application's own fonts have single byte codes
+  if (s[i] >= FIRST_LEAD && i + 1 < len && fontStyle(FntGetFont()) >= 0 && glyphIndex(korean, s[i], s[i+1])) {
+    *w = (s[i] << 8) | s[i+1];
+    return 2;
+  }
+
+  *w = s[i];
+  return 1;
+}
+
+static UInt8 mapChar(UInt32 w, FontType **f, void *data) {
+  korean_t *korean = (korean_t *)data;
+  int style, lead;
+
+  *f = FntGetFontPtr();
+
+  if (w > 0xFF && (style = fontStyle(FntGetFont())) >= 0) {
+    lead = ((w >> 8) & 0xFF) - FIRST_LEAD;
+    if (lead < 0 || lead >= NUM_LEADS) return ' ';
+    if (korean->f[style][lead] == NULL) {
+      korean->f[style][lead] = createFont(korean, style, lead + FIRST_LEAD);
+    }
+    if (korean->f[style][lead] == NULL) return ' ';
+    *f = (FontType *)korean->f[style][lead];
+  }
+
+  return w & 0xFF;
+}
+
+static void finish(void *data) {
+  korean_t *korean = (korean_t *)data;
+  int i, j;
+
+  if (korean) {
+    for (i = 0; i < NUM_STYLES; i++) {
+      for (j = 0; j < NUM_LEADS; j++) {
+        if (korean->f[i][j]) destroyFont(korean->f[i][j]);
+      }
+    }
+    MemHandleUnlock(korean->h);
+    DmReleaseResource(korean->h);
+    sys_free(korean);
+  }
+}
+
+Err LanguageSet(language_t *lang) {
+  korean_t *korean;
+
+  if ((korean = sys_calloc(1, sizeof(korean_t))) == NULL) return sysErrNoFreeResource;
+
+  if ((korean->h = DmGetResource('hgul', 1)) == NULL) {
+    debug(DEBUG_ERROR, "Korean", "glyphs not found");
+    sys_free(korean);
+    return sysErrParamErr;
+  }
+
+  korean->index = MemHandleLock(korean->h);
+  korean->glyphs = korean->index + NUM_LEADS * NUM_TRAILS * 2;
+  lang->nextChar = nextChar;
+  lang->mapChar = mapChar;
+  lang->finish = finish;
+  lang->data = korean;
+
+  return errNone;
+}

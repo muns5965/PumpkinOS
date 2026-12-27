@@ -110,17 +110,20 @@ int FldFinishModule(void) {
 static UInt16 FldNextWord(FieldType *fldP, UInt16 i, UInt16 *width, char *word, UInt16 max) {
   FontType *f;
   UInt32 wch;
-  UInt16 j, n, total;
+  UInt16 j, k, n, total;
   UInt8 c;
 
+  // word gets the text itself (a character can have more than one byte),
+  // because the caller draws it and measures it again
   *width = 0;
   total = 0;
 
-  for (j = 0; j < max; j++) {
+  for (j = 0; j < max;) {
     n = pumpkin_next_char((UInt8 *)fldP->text, i, fldP->textLen, &wch);
+    if (j + n > max) break;
     c = pumpkin_map_char(wch, &f);
-    word[j] = (char)c;
-    if (c <= ' ') {
+    for (k = 0; k < n; k++) word[j + k] = fldP->text[i + k];
+    if (n == 1 && c <= ' ') {
       if (j == 0) {
         *width += FntFontCharWidth(f, c);
         total += n;
@@ -131,6 +134,7 @@ static UInt16 FldNextWord(FieldType *fldP, UInt16 i, UInt16 *width, char *word, 
     *width += FntFontCharWidth(f, c);
     total += n;
     i += n;
+    j += n;
   }
   word[j] = 0;
 

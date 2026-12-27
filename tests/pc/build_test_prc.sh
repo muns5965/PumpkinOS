@@ -12,5 +12,7 @@ one() { # name creator flags
   ../../tools/prcbuild -f out/$1.prc -t appl -c $2 -n $1 out/res/code0000.bin out/res/code0001.bin
 }
 one Test68K T68K ""
+one TestHangul THAN "-DHANGUL"
 one TestSonyHR TSHR "-DSONYHR"
-ls -l out/*.prc
+python3 make_memo.py out/MemoDB.pdb
+ls -l out/*.prc out/*.pdb

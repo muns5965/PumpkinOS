@@ -3501,9 +3501,11 @@ static Boolean isLineBreak(Char c) {
 void WinDrawCharBox(Char *text, UInt16 len, FontID font, RectangleType *bounds, Boolean draw, UInt16 *drawnLines, UInt16 *totalLines, UInt16 *maxWidth, LineInfoType *lineInfo, UInt16 maxLines) {
   UInt16 drawn, total, start, span;
   UInt16 i, tw, th, x, y;
-  UInt16 lastSpaceOffset, width;
+  UInt16 lastSpaceOffset, width, n;
   Boolean hasSpace;
+  FontType *f;
   FontID old;
+  UInt32 wch;
   Char c;
 
   old = FntSetFont(font);
@@ -3523,19 +3525,27 @@ void WinDrawCharBox(Char *text, UInt16 len, FontID font, RectangleType *bounds, 
     for (i = 0; i < len && (!lineInfo || total < maxLines);) {
       c = text[i];
       debug(DEBUG_TRACE, "Window", "WinDrawCharBox: char %d \'%c\'", i, c);
-      tw = FntCharWidth(c);
+      n = pumpkin_next_char((UInt8 *)text, i, len, &wch);
+      if (n > 1) {
+        c = pumpkin_map_char(wch, &f);
+        tw = FntFontCharWidth(f, c);
+        c = 'x'; // the first byte of a character is never a space or a line break
+      } else {
+        tw = FntCharWidth(c);
+      }
       if (isSpace(c)) {
         lastSpaceOffset = i;
         hasSpace = true;
       }
-      i++;
-      if (isLineBreak(c) || x + tw > bounds->extent.x) {
+      i += n;
+      // a line has at least one character, even if it is wider than the box
+      if (isLineBreak(c) || (x > 0 && x + tw > bounds->extent.x)) {
         debug(DEBUG_TRACE, "Window", "WinDrawCharBox: line break x=%d tw=%d bounds=%d", x, tw, bounds->extent.x);
         if (!isLineBreak(c) && hasSpace) {
           span = lastSpaceOffset - start;
         } else {
           span = i - start;
-          if (!isLineBreak(c)) span--;
+          if (!isLineBreak(c)) span -= n;
         }
         if ((y + th) <= bounds->extent.y) {
           if (draw) WinPaintChars(&text[start], span, bounds->topLeft.x, bounds->topLeft.y + y);

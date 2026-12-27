@@ -2257,6 +2257,8 @@ static int pumpkin_local_init(int i, uint32_t taskId, texture_t *texture, uint32
   dbID = DmFindDatabase(0, BOOT_NAME);
   pumpkin_module.tasks[i].bootRef = DmOpenDatabase(0, dbID, dmModeReadOnly);
 
+  // before PrefGetPreference(), which answers for the task's own locale
+  task->locale = localeIndex;
   language = PrefGetPreference(prefLanguage);
   if (localeIndex != 0xffff) {
     if (LmGetLocaleSetting(localeIndex, lmChoiceLocale, &locale, sizeof(LmLocaleType)) == errNone) {
@@ -2265,7 +2267,6 @@ static int pumpkin_local_init(int i, uint32_t taskId, texture_t *texture, uint32
     }
   }
   task->lang = LanguageInit(language);
-  task->locale = localeIndex;
 
   if ((regFlags = pumpkin_reg_get(creator, regFlagsID, &regSize)) != NULL) {
     task->flags = regFlags->flags;

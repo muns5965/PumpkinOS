@@ -203,6 +203,13 @@ Int16 FntWCharWidth(WChar iChar) {
   fnt_module_t *module = (fnt_module_t *)pumpkin_get_local_storage(fnt_key);
   UInt8 uc = (UInt16)iChar; // XXX
   Int16 r = MISSING_SYMBOL_WIDTH;
+  Char s[2];
+
+  if (iChar > 0xFF) {
+    s[0] = iChar >> 8;
+    s[1] = iChar & 0xFF;
+    return FntCharsWidth(s, 2);
+  }
   if (module->fonts[module->currentFont] && uc >= module->fonts[module->currentFont]->firstChar && uc <= module->fonts[module->currentFont]->lastChar) {
     r = module->fonts[module->currentFont]->width[uc - module->fonts[module->currentFont]->firstChar];
   } else if (module->fontsv2[module->currentFont] && uc >= module->fontsv2[module->currentFont]->firstChar && uc <= module->fontsv2[module->currentFont]->lastChar) {
