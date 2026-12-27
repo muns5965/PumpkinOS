@@ -25,7 +25,8 @@ FontID FontSelect(FontID fontID) {
     case stdFont:       controlID = FontSelector1Button; break;
     case boldFont:      controlID = FontSelector2Button; break;
     case largeBoldFont: controlID = FontSelector3Button; break;
-    case mono6x10Font:  controlID = 11908; break;
+    case mono6x10Font:  // the button had this font before
+    case galmuri12Font: controlID = 11908; break;
     case mono8x14Font:  controlID = 11909; break;
     case mono16x16Font: controlID = 11910; break;
     case mono8x16Font:  controlID = 11911; break;
@@ -44,7 +45,7 @@ FontID FontSelect(FontID fontID) {
     if (checkFont(frm, FontSelector1Button)) fontID = stdFont;
     else if (checkFont(frm, FontSelector2Button)) fontID = boldFont;
     else if (checkFont(frm, FontSelector3Button)) fontID = largeBoldFont;
-    else if (checkFont(frm, 11908)) fontID = mono6x10Font;
+    else if (checkFont(frm, 11908)) fontID = galmuri12Font;
     else if (checkFont(frm, 11909)) fontID = mono8x14Font;
     else if (checkFont(frm, 11910)) fontID = mono16x16Font;
     else if (checkFont(frm, 11911)) fontID = mono8x16Font;

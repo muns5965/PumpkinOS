@@ -50,6 +50,10 @@ tests = {
     "emoji": (K().steps("guest", "guest\U0001F600", "guest", "gues"), "gues"),
     "emoji_between": (K().steps("한\U0001F600글", "한\U0001F600", "한", ""), None),
     "unknown_composing": (K().steps("abc", "abc\u119e", "abc\u119e\u119e", "abc나"), "abc나"),
+    # Options, Font, the fourth one: the text stays and the cursor is where the
+    # new font has it: after the second of two characters, 6 and 6 wide
+    "font_change": (K().set("한글한글").do("tap 50 10").do("wait 700").do("tap 190 12").do("wait 700").do("tap 190 34")
+        .do("wait 900").do("tap 189 247").do("wait 400").do("tap 50 293").do("wait 900").tap(32, 38).steps("a", "a나"), "한글a나한글"),
     "enter": (K().steps("한글\n", "한글\nab"), "한글\nab"),
     "replace_word": (K().steps("guest hangul", "guest 한글"), "guest 한글"),
 }
@@ -57,7 +61,7 @@ tests = {
 
 def run(name, kb, want, lang="ko_KR.UTF-8"):
     script = os.path.join(out, f"typing_{name}.txt")
-    lines = ["wait 6000", MEMO, "wait 2500", NEW, "wait 700", KEYBOARD, "wait 500"] + kb.lines + ["wait 700"]
+    lines = ["wait 6000", MEMO, "wait 2500", NEW, "wait 700", KEYBOARD, "wait 500"] + kb.lines + ["wait 6000" if name == "paste" else "wait 700"]
     empty = want is None
     if empty: lines += ["text x"]; want = "x"
     lines += [DONE, "wait 1500"]
@@ -65,7 +69,7 @@ def run(name, kb, want, lang="ko_KR.UTF-8"):
     env = dict(os.environ, PALM_LANG=lang, FROM_LAUNCHER="1", TYPING=script)
     prc = os.path.join(out, f"typing_{name}.prc")
     shutil.copy(os.path.join(here, "../../vfs/app_install/MemoPad.prc"), prc)
-    p = subprocess.run([os.path.join(here, "run_prc.sh"), prc, "17"], env=env, capture_output=True, text=True)
+    p = subprocess.run([os.path.join(here, "run_prc.sh"), prc, "24" if name in ("font_change", "paste") else "17"], env=env, capture_output=True, text=True)
     d = p.stdout.split("run directory: ")[1].split("\n")[0]
     os.remove(prc)
     recs = []

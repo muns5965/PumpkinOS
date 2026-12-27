@@ -131,6 +131,8 @@ enum fontID {
   tos8x16Font,
   tos8x8Font,
 
+  galmuri12Font, // 12 pixel MGalmuri, proportional, in the font selector
+
 	fntAppFontCustomBase = 0x80	// First available application-defined font ID
 };
 

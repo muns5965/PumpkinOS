@@ -10,19 +10,19 @@ from PIL import Image
 here = os.path.dirname(os.path.abspath(__file__))
 out = os.path.join(here, "out")
 os.makedirs(out, exist_ok=True)
-FONT = {n: 97 + round(i * 30.5) for i, n in enumerate(("std", "bold", "largebold", "mono6x10", "mono8x14", "mono16x16", "mono8x16"))}
+FONT = {n: 97 + round(i * 30.5) for i, n in enumerate(("std", "bold", "largebold", "galmuri12", "mono8x14", "mono16x16", "mono8x16"))}
 SHORT = "A한B글C\\n가나다라마바사아자차카타파하\\n홍익인간"
 LONG = "\\n".join(f"{i} 한글 memo" for i in range(1, 21))
 # rows of ruled lines and dark pixels: another font, or Korean drawn as Latin
 # letters, gives other numbers
-WANT = {"std": (22, 1529), "bold": (22, 2164), "largebold": (16, 2300), "mono6x10": (48, 1036), "mono8x14": (34, 1420),
-        "mono16x16": (30, 1599), "mono8x16": (30, 1476), "long_end": (48, 4000)}
+WANT = {"std": (22, 1529), "bold": (22, 2164), "largebold": (16, 2300), "galmuri12": (34, 816), "mono8x14": (34, 1420),
+        "mono16x16": (30, 1599), "mono8x16": (30, 1476), "long_end": (34, 3775)}
 def choose(font, first):  # the menu bar opens with the menu that was used last
     return ["tap 50 10", "wait 700"] + (["tap 190 12", "wait 700"] if first else []) + ["tap 190 34", "wait 900", f"tap {FONT[font]} 247", "wait 400", "tap 50 293", "wait 900"]
 
 tests = {n: (SHORT, ["mono8x14" if n == "std" else "std", n]) for n in FONT}
 # the text gets shorter while the end of it is on the screen
-tests["long_end"] = (LONG, ["largebold", "END", "mono6x10"])
+tests["long_end"] = (LONG, ["largebold", "END", "galmuri12"])
 
 
 def run(name, text, fonts):
@@ -40,7 +40,7 @@ def run(name, text, fonts):
     rows = [[px[x, y] for x in range(im.width)] for y in range(im.height)]
     ruled = sum(sum(150 < v < 240 for v in r) > im.width * 0.4 for r in rows)
     ink = sum(v < 100 for r in rows for v in r)
-    ok = p.returncode == 0 and abs(ruled - WANT[name][0]) <= 2 and abs(ink - WANT[name][1]) < WANT[name][1] * (0.3 if name == "long_end" else 0.03)
+    ok = p.returncode == 0 and abs(ruled - WANT[name][0]) <= 2 and abs(ink - WANT[name][1]) < WANT[name][1] * (0.03)
     print(("PASS" if ok else "FAIL") + f": font {name}, {ruled} lines, {ink} dark pixels", flush=True)
     return ok
 

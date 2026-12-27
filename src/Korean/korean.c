@@ -9,8 +9,9 @@
 // It is chosen when the host's language is Korean, or in Preferences,
 // "Formats", "Korea". ASCII keeps the Palm fonts.
 //
-// The font is Neo Dunggeunmo, converted by gen_hangul.py. Its licence is in
-// licenses/NeoDunggeunmo-OFL.txt.
+// The fonts are Neo Dunggeunmo and, for galmuri12Font, MGalmuri12, converted
+// by gen_hangul.py. The licences are licenses/NeoDunggeunmo-OFL.txt and
+// licenses/MGalmuri-OFL.txt.
 
 // This is part of libpumpkin and not a language module in a PRC, so that
 // nothing has to be installed or loaded for it. The tables, see gen_hangul.py:
@@ -20,6 +21,10 @@ __asm__(
   ".globl korean_hangul16\n"
   ".hidden korean_hangul16\n"
   "korean_hangul16: .incbin \"" KOREAN_DIR "/hangul16.dat\"\n"
+  ".balign 16\n"
+  ".globl korean_hangul12\n"
+  ".hidden korean_hangul12\n"
+  "korean_hangul12: .incbin \"" KOREAN_DIR "/hangul12.dat\"\n"
   ".globl korean_unicode\n"
   ".hidden korean_unicode\n"
   "korean_unicode: .incbin \"" KOREAN_DIR "/unicode.dat\"\n"
@@ -29,6 +34,7 @@ __asm__(
   ".popsection\n"
 );
 extern const UInt8 korean_hangul16[];
+extern const UInt8 korean_hangul12[];
 extern const UInt8 korean_unicode[];
 extern const UInt8 korean_unicode_end[];
 
@@ -42,15 +48,18 @@ extern const UInt8 korean_unicode_end[];
 #define GLYPH_SIZE   16
 #define NOT_IN_FONT  0xFFFF
 
-#define NUM_STYLES   8
+#define NUM_STYLES   9
 #define FIRST_MONO   4  // the monospaced fonts of Options, Font
 #define STYLE_SMALL  4  // 6x10: too low for a syllable, which is made smaller
+#define STYLE_12     8  // MGalmuri12, characters of 12 x 14 pixels
 
 typedef struct {
   const UInt8 *unicode;
   UInt32 numUnicode;
-  const UInt8 *index;
-  const UInt8 *glyphs;
+  struct {
+    const UInt8 *index;
+    const UInt8 *glyphs;
+  } set[2]; // 16 and 12 pixels
   // one font for each text style and lead byte, made when first drawn
   FontTypeV2 *f[NUM_STYLES][NUM_LEADS];
 } korean_t;
@@ -65,36 +74,38 @@ static int fontStyle(FontID font) {
     case mono8x14Font:  return 5;
     case mono16x16Font: return 6;
     case mono8x16Font:  return 7;
+    case galmuri12Font: return STYLE_12;
   }
   return -1;
 }
 
-static UInt16 glyphIndex(korean_t *korean, UInt8 lead, UInt8 trail) {
+static UInt16 glyphIndex(korean_t *korean, int set, UInt8 lead, UInt8 trail) {
   const UInt8 *p;
 
   if (lead < FIRST_LEAD || lead > LAST_LEAD || trail < FIRST_TRAIL || trail > LAST_TRAIL) return 0;
-  p = &korean->index[((lead - FIRST_LEAD) * NUM_TRAILS + trail - FIRST_TRAIL) * 2];
+  p = &korean->set[set].index[((lead - FIRST_LEAD) * NUM_TRAILS + trail - FIRST_TRAIL) * 2];
   return (p[0] << 8) | p[1];
 }
 
-static UInt16 glyphRow(korean_t *korean, UInt16 glyph, int row) {
+static UInt16 glyphRow(korean_t *korean, int set, UInt16 glyph, int row) {
   const UInt8 *p;
 
   if (glyph == 0) return 0;
   // a character the font does not have (most Hanja): an empty box
+  if (glyph == NOT_IN_FONT && set) return row == 1 || row == 11 ? 0x7FE0 : (row > 1 && row < 11 ? 0x4020 : 0);
   if (glyph == NOT_IN_FONT) return row == 1 || row == 13 ? 0x3FFC : (row > 1 && row < 13 ? 0x2004 : 0);
-  p = &korean->glyphs[((glyph - 1) * GLYPH_SIZE + row) * 2];
+  p = &korean->set[set].glyphs[((glyph - 1) * GLYPH_SIZE + row) * 2];
   return (p[0] << 8) | p[1];
 }
 
 // A syllable uses the rows 0 to 13. For the 6x10 font: 14 rows to 10 and 16
 // columns to 12, the width of two letters
-static UInt16 smallRow(korean_t *korean, UInt16 glyph, int row) {
+static UInt16 smallRow(korean_t *korean, int set, UInt16 glyph, int row) {
   UInt16 bits = 0, out = 0;
   int i;
 
   if (row >= 10) return 0;
-  for (i = (row * 14 + 9) / 10; i < ((row + 1) * 14 + 9) / 10; i++) bits |= glyphRow(korean, glyph, i);
+  for (i = (row * 14 + 9) / 10; i < ((row + 1) * 14 + 9) / 10; i++) bits |= glyphRow(korean, set, glyph, i);
   for (i = 0; i < GLYPH_SIZE; i++) {
     if (bits & (0x8000 >> i)) out |= 0x8000 >> (i * 12 / GLYPH_SIZE);
   }
@@ -121,7 +132,8 @@ static void destroyFont(FontTypeV2 *f) {
 static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
   FontTypeV2 *f;
   UInt8 *low, *dbl;
-  UInt16 glyph, bits, next, (*getRow)(korean_t *, UInt16, int);
+  UInt16 glyph, bits, next, (*getRow)(korean_t *, int, UInt16, int);
+  int set = style == STYLE_12;
   Int16 ascent, height, top, lowTop, width;
   int i, row, col, y;
   Boolean bold = style == 1 || style == 3;
@@ -147,6 +159,10 @@ static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
     lowTop = (height - 5) / 2;
     width = 6;
     getRow = smallRow;
+  } else if (style == STYLE_12) {
+    top = ascent * 2 - 12; // the rows are those of the Latin letters
+    lowTop = ascent - 6;
+    width = 6;
   }
 
   if ((f = sys_calloc(1, sizeof(FontTypeV2))) == NULL) return NULL;
@@ -190,13 +206,13 @@ static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
     f->column[i] = i * 8;
     f->width[i] = width;
     f->totalWidth += width;
-    glyph = glyphIndex(korean, lead, FIRST_TRAIL + i);
+    glyph = glyphIndex(korean, set, lead, FIRST_TRAIL + i);
     if (glyph == 0) continue;
 
     for (row = 0; row < GLYPH_SIZE; row++) {
       y = top + row;
       if (y < 0 || y >= height * 2) continue;
-      bits = getRow(korean, glyph, row);
+      bits = getRow(korean, set, glyph, row);
       if (bold) bits |= bits >> 1;
       dbl[y * f->pitch[1] + i * 2] = bits >> 8;
       dbl[y * f->pitch[1] + i * 2 + 1] = bits & 0xFF;
@@ -205,8 +221,8 @@ static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
     for (row = 0; row < GLYPH_SIZE; row += 2) {
       y = lowTop + row / 2;
       if (y < 0 || y >= height) continue;
-      bits = getRow(korean, glyph, row);
-      next = getRow(korean, glyph, row + 1);
+      bits = getRow(korean, set, glyph, row);
+      next = getRow(korean, set, glyph, row + 1);
       for (col = 0; col < 8; col++) {
         if (((bits | next) >> (14 - col * 2)) & 3) low[y * f->pitch[0] + i] |= 0x80 >> col;
       }
@@ -220,7 +236,7 @@ static UInt32 nextChar(UInt8 *s, UInt32 i, UInt32 len, UInt32 *w, void *data) {
   korean_t *korean = (korean_t *)data;
 
   // symbol fonts and an application's own fonts have single byte codes
-  if (s[i] >= FIRST_LEAD && i + 1 < len && fontStyle(FntGetFont()) >= 0 && glyphIndex(korean, s[i], s[i+1])) {
+  if (s[i] >= FIRST_LEAD && i + 1 < len && fontStyle(FntGetFont()) >= 0 && glyphIndex(korean, 0, s[i], s[i+1])) {
     *w = (s[i] << 8) | s[i+1];
     return 2;
   }
@@ -285,8 +301,10 @@ Err KoreanLanguageSet(language_t *lang) {
 
   if ((korean = sys_calloc(1, sizeof(korean_t))) == NULL) return sysErrNoFreeResource;
 
-  korean->index = korean_hangul16;
-  korean->glyphs = korean_hangul16 + NUM_LEADS * NUM_TRAILS * 2;
+  korean->set[0].index = korean_hangul16;
+  korean->set[0].glyphs = korean_hangul16 + NUM_LEADS * NUM_TRAILS * 2;
+  korean->set[1].index = korean_hangul12;
+  korean->set[1].glyphs = korean_hangul12 + NUM_LEADS * NUM_TRAILS * 2;
   korean->unicode = korean_unicode;
   korean->numUnicode = (korean_unicode_end - korean_unicode) / 4;
   lang->fromUnicode = fromUnicode;
