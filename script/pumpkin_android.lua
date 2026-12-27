@@ -49,6 +49,9 @@ pumpkin.start {
   -- the K button in the input area opens the phone's own keyboard instead
   -- of the Palm one; typing then goes into the active Palm text field
   android_keyboard = true,
+  -- show and type Korean (62) whatever the phone's language is; a phone
+  -- language with its own PumpkinOS language module still comes first
+  text_language = 62,
   fullscreen = true,
   fullrefresh = fullrefresh,
   depth    = 16,

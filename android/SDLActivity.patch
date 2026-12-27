@@ -1,6 +1,6 @@
 --- a/SDLActivity.java	2026-12-27 13:52:58.846800962 +0900
-+++ b/SDLActivity.java	2026-12-27 13:52:58.848570321 +0900
-@@ -2020,10 +2020,18 @@
++++ b/SDLActivity.java	2026-12-27 15:02:26.182755035 +0900
+@@ -2020,13 +2020,46 @@
             }
          }
  
@@ -19,7 +19,35 @@
          return true;
      }
  
-@@ -2062,7 +2070,8 @@
++    /* PumpkinOS: this buffer does not have the text around the Palm insertion
++     * point. Say that there is some, because keyboards do not send arrows (or
++     * deletes) where they see none. */
++    @Override
++    public CharSequence getTextBeforeCursor(int length, int flags) {
++        CharSequence text = super.getTextBeforeCursor(length, flags);
++        return length > 0 && (text == null || text.length() == 0) ? " " : text;
++    }
++
++    @Override
++    public CharSequence getTextAfterCursor(int length, int flags) {
++        CharSequence text = super.getTextAfterCursor(length, flags);
++        return length > 0 && (text == null || text.length() == 0) ? " " : text;
++    }
++
++    /* PumpkinOS: the paste button of a keyboard */
++    @Override
++    public boolean performContextMenuAction(int id) {
++        if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
++            String text = SDLActivity.clipboardGetText();
++            return text != null && text.length() > 0 && commitText(text.replace("\r\n", "\n"), 1);
++        }
++        return super.performContextMenuAction(id);
++    }
++
+     protected void updateText() {
+         final Editable content = getEditable();
+         if (content == null) {
+@@ -2062,7 +2095,8 @@
                      }
                  }
                  /* Higher code points don't generate simulated scancodes */

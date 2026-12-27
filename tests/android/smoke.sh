@@ -6,12 +6,8 @@ APK=$1; PRC=$2; P=org.pumpkinos.android; mkdir -p shots; RC=0
 PIDS=
 alive() { PIDS="$PIDS $(adb shell pidof $P)"; adb shell pidof $P >/dev/null && echo "PASS: $1" || { echo "FAIL: $1"; RC=1; }; }
 as() { adb shell "run-as $P sh -c '$1'"; }
-# the phone's language is Korean
-adb root; sleep 3; adb wait-for-device
-adb shell setprop persist.sys.locale ko-KR; adb shell "stop; sleep 2; setprop sys.boot_completed 0; start"
-for n in $(seq 60); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 15
-echo "locale: $(adb shell getprop persist.sys.locale), boot completed: $(adb shell getprop sys.boot_completed)"
-adb shell input keyevent 82
+# the emulator's language stays English: Korean must work whatever it is
+echo "locale: $(adb shell getprop ro.product.locale)"
 adb shell settings put secure immersive_mode_confirmations confirmed
 # what is on top of the app, for reading a failure in the log
 top() { adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | sort -u

@@ -2104,6 +2104,18 @@ static void pumpkin_init_icon(void) {
   }
 }
 
+// The language of text when the system's language has no language module:
+// "text_language" in the start script, a language code of PalmLocale.h.
+static int pumpkin_text_language(void) {
+  script_arg_t value;
+
+  if (pumpkin_get_option("text_language", &value) == 0 && value.type == SCRIPT_ARG_INTEGER) {
+    return value.value.i;
+  }
+
+  return 0;
+}
+
 static int pumpkin_local_init(int i, uint32_t taskId, texture_t *texture, uint32_t creator, char *name, int width, int height, int enableSound, int heapSize, int heapAlign, uint16_t localeIndex, int x, int y) {
   pumpkin_task_t *task;
   task_screen_t *screen;
@@ -2267,6 +2279,10 @@ static int pumpkin_local_init(int i, uint32_t taskId, texture_t *texture, uint32
     }
   }
   task->lang = LanguageInit(language);
+  if (task->lang == NULL && pumpkin_text_language() > 0) {
+    // the system's language has no module of its own (English has none)
+    task->lang = LanguageInit(pumpkin_text_language());
+  }
 
   if ((regFlags = pumpkin_reg_get(creator, regFlagsID, &regSize)) != NULL) {
     task->flags = regFlags->flags;

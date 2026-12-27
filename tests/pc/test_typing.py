@@ -4,7 +4,7 @@ end up in the database. Run after the desktop build and MemoPad are made.
 
     test_typing.py [name ...]     only the tests with these names
 """
-import glob, os, subprocess, sys
+import concurrent.futures, glob, os, shutil, subprocess, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 out = os.path.join(here, "out")
@@ -53,18 +53,19 @@ tests = {
 }
 
 
-def run(name, kb, want):
-    script = os.path.join(out, "typing.txt")
+def run(name, kb, want, lang="ko_KR.UTF-8"):
+    script = os.path.join(out, f"typing_{name}.txt")
     lines = ["wait 6000", NEW, "wait 700", KEYBOARD, "wait 500"] + kb.lines + ["wait 700"]
     empty = want is None
     if empty: lines += ["text x"]; want = "x"
     lines += [DONE, "wait 1500"]
     with open(script, "w", encoding="utf-8", errors="surrogatepass") as f: f.write("\n".join(lines) + "\n")
-    env = dict(os.environ, PALM_LANG="ko_KR.UTF-8", TYPING=script)
-    prc = os.path.join(here, "../../vfs/app_install/MemoPad.prc")
+    env = dict(os.environ, PALM_LANG=lang, TYPING=script)
+    prc = os.path.join(out, f"typing_{name}.prc")
+    shutil.copy(os.path.join(here, "../../vfs/app_install/MemoPad.prc"), prc)
     p = subprocess.run([os.path.join(here, "run_prc.sh"), prc, "14"], env=env, capture_output=True, text=True)
     d = p.stdout.split("run directory: ")[1].split("\n")[0]
-    os.replace(f"{out}/MemoPad.png", f"{out}/typing_{name}.png")
+    os.remove(prc)
     recs = []
     for f in sorted(glob.glob(f"{d}/vfs/app_storage/MemoDB_*/*")): 
         b = open(f, "rb").read()
@@ -80,7 +81,13 @@ def run(name, kb, want):
             if n[0].isdigit() or n[0] in "ABCDEF": print("   got ", n, b.rstrip(b"\0")[:200], b.rstrip(b"\0").decode("cp949", "replace")[:80])
     return ok
 
-names = sys.argv[1:] or list(tests)
-bad = [n for n in names if not run(n, *tests[n])]
-print(f"{len(names) - len(bad)} of {len(names)} typing tests pass")
-sys.exit(1 if bad else 0)
+jobs = [(n, *t) for n, t in tests.items()]
+# Korean must not depend on the phone's language
+jobs += [("lang_" + l[:5].rstrip("."), *tests["guest"], l) for l in ("en_US.UTF-8", "ko.UTF-8", "ko_US.UTF-8")]
+if sys.argv[1:]: jobs = [j for j in jobs if j[0] in sys.argv[1:]]
+# mostly waiting, so several run at once
+subprocess.run(["cc", "-shared", "-fPIC", "-o", f"{out}/typing.so", f"{here}/typing.c", "-ldl", "-lSDL2"], check=True)
+with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", 8))) as pool:
+    ok = list(pool.map(lambda j: run(*j), jobs))
+print(f"{sum(ok)} of {len(ok)} typing tests pass")
+sys.exit(0 if all(ok) else 1)

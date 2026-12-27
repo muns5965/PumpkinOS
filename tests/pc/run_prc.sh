@@ -22,7 +22,7 @@ NAME=$(head -c 32 "$PRC" | tr -d '\000')
 sed -e "s/fullscreen = true/fullscreen = false/" -e "s/dia_trim = 12/dia_trim = 0/" \
     -e "s/^  mode     = 1,/  mode     = 1, launcher = \"$NAME\",/" \
     "$ROOT/script/pumpkin_android.lua" > "$RUN/script/run.lua"
-if [ -n "${TYPING:-}" ]; then cc -shared -fPIC -o "$OUT/typing.so" "$HERE/typing.c" -ldl -lSDL2 || exit 2; fi
+if [ -n "${TYPING:-}" ] && [ ! "$OUT/typing.so" -nt "$HERE/typing.c" ]; then cc -shared -fPIC -o "$OUT/typing.so" "$HERE/typing.c" -ldl -lSDL2 || exit 2; fi
 cat > "$RUN/go.sh" <<EOF
 cd "$RUN"
 env ${TYPING:+LD_PRELOAD=$OUT/typing.so} ${TYPING:+PUMPKIN_TYPING=$TYPING} LANG=${PALM_LANG:-en_US.UTF-8} LD_LIBRARY_PATH=./bin SDL_AUDIODRIVER=dummy "$ROOT/pumpkin" -d 1 -f "$RUN/run.log" -s libscriptlua ./script/run.lua & P=\$!

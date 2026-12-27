@@ -41,16 +41,18 @@ ime "t=$(hex ' ab가')"; ime "d=1"; ime "k=67"   # both ways to delete
 compose ㄴ 나                              # still composing when tapped
 tap 28 40                                  # on the "e", away from the edge gestures
 adb exec-out screencap -p > shots/memo_tapped.png
+ime "m=-1"                                 # the arrow of a keyboard
 compose ㄱ 가; ime f
 ime "k=22"; ime "t=$(hex X)"               # right arrow
+ime "m=1"; ime "p=$(hex 붙임)"
 adb exec-out screencap -p > shots/memo_typed.png
 adb shell input keyevent 4; sleep 2; UP=0
 tap 28 305; sleep 2
 adb exec-out screencap -p > shots/memo_list.png
-check "typed through Android" "gu가eXst한글 a나"
+check "typed through Android" "g가uXe붙임st한글 a나"
 adb shell "input keyevent 4; input keyevent 4"; sleep 7
 adb shell am start -W -n $P/.PumpkinActivity >/dev/null; sleep 12
-check "the memo is there after a restart" "gu가eXst한글 a나"
+check "the memo is there after a restart" "g가uXe붙임st한글 a나"
 adb shell ime reset >/dev/null
 adb logcat -d | grep -E "TestIme|no character for|screen moved|new keyboard text|PumpkinOS: touch" | cut -c1-140 | tail -50
 exit $RC
