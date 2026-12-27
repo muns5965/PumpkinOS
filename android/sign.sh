@@ -40,8 +40,18 @@ elif re.search(r"[^A-Za-z0-9+/]", t): why = "it has characters that Base64 does 
 elif len(t) < 1000: why = "it is much too short for a keystore"
 elif len(t) % 4 == 1: why = "its length is wrong, a part is missing"
 else:
-    d = base64.b64decode(t + "=" * (-len(t) % 4))
-    if d[:1] != b"\x30" and d[:4] != b"\xfe\xed\xfe\xed": why = "it is Base64 of something that is not a keystore"
+    def dec(x): return base64.b64decode(x + "=" * (-len(x) % 4)) if len(x) % 4 != 1 else b""
+    def store(x): return x[:1] == b"\x30" or x[:4] == b"\xfe\xed\xfe\xed"
+    d = dec(t)
+    at = t.find("MII", 1, 300)
+    if not store(d) and re.fullmatch(rb"[A-Za-z0-9+/=\s]+", d) and store(dec(re.sub(rb"[\s=]", b"", d).decode())):
+        print("KEYSTORE_BASE64 was encoded twice"); d = dec(re.sub(rb"[\s=]", b"", d).decode())
+    elif not store(d) and at > 0 and store(dec(t[at:])):
+        print("KEYSTORE_BASE64 has text before the keystore"); d = dec(t[at:])
+    if d[:1] != b"\x30" and d[:4] != b"\xfe\xed\xfe\xed": why = "it is Base64 of something that is not a keystore: " + (
+        "a ZIP file" if d[:2] == b"PK" else "an APK or JAR signature" if b"META-INF" in d[:200] else "a picture" if d[:4] in (b"\x89PNG", b"\xff\xd8\xff\xe0") else
+        "a text file" if re.fullmatch(rb"[\x09\x0a\x0d\x20-\x7e]+", d[:200]) else "UTF-16 text" if d[:2] in (b"\xff\xfe", b"\xfe\xff") else
+        "a keystore whose beginning is missing" if b"\x2a\x86\x48\x86\xf7\x0d\x01" in d else "unknown or encrypted data")
     elif d[:2] == b"\x30\x82" and len(d) < 4 + int.from_bytes(d[2:4], "big"): why = "the end of the keystore is missing"
 if why:
     print("::error::KEYSTORE_BASE64: " + why)
