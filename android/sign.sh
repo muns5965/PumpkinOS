@@ -56,9 +56,22 @@ else:
 if why:
     print("::error::KEYSTORE_BASE64: " + why)
     sys.exit(1)
+if d[:2] == b"\x30\x82" and len(d) > 4 + int.from_bytes(d[2:4], "big"):
+    print("KEYSTORE_BASE64 has text after the keystore"); d = d[:4 + int.from_bytes(d[2:4], "big")]
 open(sys.argv[1], "wb").write(d)
 PY
-keytool -list -keystore "$TMP/new" -storepass:env KEYSTORE_PASSWORD >/dev/null 2>&1 || fail "The keystore does not open: wrong KEYSTORE_PASSWORD, or KEYSTORE_BASE64 is not a keystore"
+opens() { keytool -list -keystore "$TMP/new" -storepass:env KEYSTORE_PASSWORD >/dev/null 2>&1; }
+if ! opens; then
+  # a line end or the name copied with the password
+  KEYSTORE_PASSWORD=$(printf %s "$KEYSTORE_PASSWORD" | tr -d '\r\n' | sed -E 's/^[[:space:]]*(KEYSTORE_PASSWORD[[:space:]]*[=:])?[[:space:]]*//; s/[[:space:]]+$//'); export KEYSTORE_PASSWORD
+  echo "::add-mask::$KEYSTORE_PASSWORD"
+  if ! opens; then
+    case "$(openssl pkcs12 -in "$TMP/new" -noout -passin env:KEYSTORE_PASSWORD 2>&1)" in
+      *"invalid password"*) fail "KEYSTORE_PASSWORD is not the password of this keystore (the keystore itself is readable)";;
+      *) fail "KEYSTORE_BASE64 is damaged: characters are missing or were added inside it";;
+    esac
+  fi
+fi
 keytool -list -keystore "$TMP/new" -storepass:env KEYSTORE_PASSWORD -alias "$ALIAS" >/dev/null 2>&1 ||
   fail "No key with the alias $ALIAS; there is: $(keytool -list -keystore "$TMP/new" -storepass:env KEYSTORE_PASSWORD 2>/dev/null | grep -o '^[^,]*, .*Entry' | cut -d, -f1 | tr '\n' ' ')"
 echo "permanent key: SHA-256 $(sha "$TMP/new" KEYSTORE_PASSWORD "$ALIAS")"
