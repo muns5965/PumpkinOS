@@ -13,6 +13,7 @@ top() { adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | sort -u
 adb install -r --abi arm64-v8a "$APK" || exit 1
 adb logcat -c
 adb shell am start -W -n $P/.PumpkinActivity; sleep 25
+for n in 1 2 3 4 5 6; do adb exec-out screencap -p > shots/strip$n.png; sleep 0.7; done
 adb exec-out screencap -p > shots/launcher.png; top; alive "launcher is running"
 adb shell am force-stop $P
 adb push "$PRC" /data/local/tmp/Test68K.prc

@@ -1,7 +1,7 @@
 name: Android APK
 on:
   push:
-    branches: [android-color-apk]
+    branches: [android-color-apk, korean-cp949]
   workflow_dispatch:
 permissions:
   contents: read

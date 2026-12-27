@@ -896,9 +896,8 @@ static int libsdl_video_setup(libsdl_window_t *window) {
 
   SDL_SetRenderDrawBlendMode(window->renderer, SDL_BLENDMODE_BLEND);
 #if defined(ANDROID)
-  // E Ink: clear to white, so the letterbox strips around the scaled
-  // screen look like paper instead of solid black bars
-  SDL_SetRenderDrawColor(window->renderer, 0xff, 0xff, 0xff, 0xff);
+  // the letterbox strips around the scaled screen
+  SDL_SetRenderDrawColor(window->renderer, 0, 0, 0, 0xff);
 #endif
 
   SDL_RenderClear(window->renderer);
@@ -1076,6 +1075,11 @@ static int libsdl_window_render(window_t *_window) {
     } else {
 #endif
       SDL_RenderPresent(window->renderer);
+#if defined(ANDROID)
+      // The next back buffer holds an older frame or garbage. Frames redraw
+      // the Palm screen only, so without this the strips around it flicker.
+      SDL_RenderClear(window->renderer);
+#endif
 #ifdef SDL_OPENGL
     }
 #endif

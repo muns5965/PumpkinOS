@@ -17,6 +17,14 @@ a = np.asarray(Image.open(f"{shots}/launcher.png").convert("RGB")).astype(int)
 sat = (a.max(2) - a.min(2)) > 60
 report(sat.mean() > 0.003, f"launcher in colour, {sat.mean():.2%} of {a.shape[1]}x{a.shape[0]} is coloured")
 
+# The strips above and below the Palm screen (320x532) stay black in every frame.
+bad = 0
+for n in range(1, 7):
+    f = np.asarray(Image.open(f"{shots}/strip{n}.png").convert("L"))
+    pad = (f.shape[0] - f.shape[1] * 532 // 320) // 2 - 4
+    bad += int(f[8:pad].max() > 8 or f[-pad:-60].max() > 8)
+report(bad == 0, f"strips around the screen are black, {bad} of 6 frames are not")
+
 # Both sides are blurred by a pixel: the phone's 3.375x scale does not line up
 # with the desktop's pixels. The score is the correlation of the two pictures.
 def soft(img):

@@ -542,8 +542,9 @@ static void dia_draw_glyph(int glyph, int cx, int cy, int s) {
 }
 
 // Paints the large Palm icon (tAIB 1000) of the app hard button b (0-3)
-// launches, centered in rect, the way the taskbar draws: light on dark, so
-// the icon is drawn on white and inverted. Returns false when the app or
+// launches, centered in rect. Mono mode inverts the whole input area later, so
+// there the icon is drawn on white and inverted here; in colour it is drawn as
+// it is, on the taskbar color. Returns false when the app or
 // its icon can't be found.
 static Boolean dia_app_icon(dia_t *dia, int b, RectangleType *rect) {
   static const UInt16 prefs[4] = { prefHard1CharAppCreator, prefHard2CharAppCreator, prefHard3CharAppCreator, prefHard4CharAppCreator };
@@ -570,11 +571,13 @@ static Boolean dia_app_icon(dia_t *dia, int b, RectangleType *rect) {
       w *= 2;
       hh *= 2;
       WinPushDrawState();
-      white.r = white.g = white.b = 255;
-      WinSetBackColorRGB(&white, NULL);
+      if (dia->mono) {
+        white.r = white.g = white.b = 255;
+        WinSetBackColorRGB(&white, NULL);
+      }
       WinEraseRectangle(rect, 0);
       WinPaintBitmap(bmp, rect->topLeft.x + (rect->extent.x - w) / 2, rect->topLeft.y + (rect->extent.y - hh) / 2);
-      WinInvertRectangle(rect, 0);
+      if (dia->mono) WinInvertRectangle(rect, 0);
       WinPopDrawState();
       MemHandleUnlock(h);
       r = true;
