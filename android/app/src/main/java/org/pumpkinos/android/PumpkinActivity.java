@@ -291,6 +291,7 @@ public class PumpkinActivity extends SDLActivity {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN && mTextEdit != null && isScreenKeyboardShown()) {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             imm.restartInput(mTextEdit);
+            Log.i(TAG, "new keyboard text after a tap");
         }
         return super.dispatchTouchEvent(event);
     }

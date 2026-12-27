@@ -14,6 +14,7 @@ W=1080; read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 |
 UP=0
 tap() { # Palm coordinates on the 320x532 screen, moved up by UP host pixels
   local y0=$(( (H - W * 532 / 320) / 2 - UP ))
+  echo "tap $1,$2 at $(( $1 * W / 320 )),$(( y0 + $2 * W / 320 ))"
   adb shell input tap $(( $1 * W / 320 )) $(( y0 + $2 * W / 320 )); sleep 1; }
 
 adb install -r "$1"
@@ -38,17 +39,18 @@ compose 한ㄱ 한그 한글; ime f
 ime "t=$(hex '😀')"; ime "d=2"          # an emoji the Palm does not have, and back
 ime "t=$(hex ' ab가')"; ime "d=1"; ime "k=67"   # both ways to delete
 compose ㄴ 나                              # still composing when tapped
-tap 2 40
+tap 28 40                                  # on the "e", away from the edge gestures
+adb exec-out screencap -p > shots/memo_tapped.png
 compose ㄱ 가; ime f
 ime "k=22"; ime "t=$(hex X)"               # right arrow
 adb exec-out screencap -p > shots/memo_typed.png
 adb shell input keyevent 4; sleep 2; UP=0
 tap 28 305; sleep 2
 adb exec-out screencap -p > shots/memo_list.png
-check "typed through Android" "가gXuest한글 a나"
+check "typed through Android" "gu가eXst한글 a나"
 adb shell "input keyevent 4; input keyevent 4"; sleep 7
 adb shell am start -W -n $P/.PumpkinActivity >/dev/null; sleep 12
-check "the memo is there after a restart" "가gXuest한글 a나"
+check "the memo is there after a restart" "gu가eXst한글 a나"
 adb shell ime reset >/dev/null
-adb logcat -d | grep -E "TestIme|no character for|screen moved" | cut -c1-140 | tail -50
+adb logcat -d | grep -E "TestIme|no character for|screen moved|new keyboard text" | cut -c1-140 | tail -50
 exit $RC
