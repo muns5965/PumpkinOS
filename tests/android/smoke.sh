@@ -3,7 +3,8 @@
 # the 68K test app in it. Screenshots and logs go to shots/.
 set -u
 APK=$1; PRC=$2; P=org.pumpkinos.android; mkdir -p shots; RC=0
-alive() { adb shell pidof $P >/dev/null && echo "PASS: $1" || { echo "FAIL: $1"; RC=1; }; }
+PIDS=
+alive() { PIDS="$PIDS $(adb shell pidof $P)"; adb shell pidof $P >/dev/null && echo "PASS: $1" || { echo "FAIL: $1"; RC=1; }; }
 as() { adb shell "run-as $P sh -c '$1'"; }
 adb shell settings put secure immersive_mode_confirmations confirmed
 # what is on top of the app, for reading a failure in the log
@@ -23,7 +24,11 @@ adb shell am start -W -n $P/.PumpkinActivity; sleep 25
 adb exec-out screencap -p > shots/test68k.png; top; alive "68K test app is running"
 adb logcat -d > shots/logcat.txt
 as "ls files/pumpkin files/pumpkin/vfs/app_storage"
-if grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/logcat.txt; then echo "FAIL: crash in the log"; RC=1; else echo "PASS: no crash in the log"; fi
+# lines of our own processes only: the emulator's Google apps crash by themselves
+for pid in $PIDS; do awk -v p=$pid '$3==p' shots/logcat.txt; done > shots/app.log
+echo "app processes:$PIDS, $(wc -l < shots/app.log) log lines"
+[ -s shots/app.log ] || { echo "FAIL: no log lines from the app"; RC=1; }
+if grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/app.log || grep "$P" shots/logcat.txt | grep -E "Fatal signal|has died|ANR in"; then echo "FAIL: crash in the log"; RC=1; else echo "PASS: no crash in the log"; fi
 grep -iE "SDL|pumpkin" shots/logcat.txt | grep -E " [WE] " | head -20
 as "cat files/pumpkin/crash.log"
 python3 tests/android/check_screens.py shots "$(dirname "$PRC")/Test68K.png" || RC=1
