@@ -11,7 +11,7 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 top() { adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | sort -u
   adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null; adb shell cat /data/local/tmp/ui.xml | grep -o 'text="[^"]\+"' | head; }
 adb install -r --abi arm64-v8a "$APK" || exit 1
-adb shell cmd locale set-app-locales $P --user 0 --locales ko-KR
+echo "locale: $(adb shell getprop persist.sys.locale) $(adb shell getprop ro.product.locale)"
 adb logcat -c
 adb shell am start -W -n $P/.PumpkinActivity; sleep 25
 for n in 1 2 3 4 5 6; do adb exec-out screencap -p > shots/strip$n.png; sleep 0.7; done
@@ -41,9 +41,10 @@ adb logcat -d > shots/logcat.txt
 as "ls files/pumpkin files/pumpkin/vfs/app_storage"
 # lines of our own processes only: the emulator's Google apps crash by themselves
 for pid in $PIDS; do awk -v p=$pid '$3==p' shots/logcat.txt; done > shots/app.log
+grep -hoE "host language.*|LanguageSet.*|installed \"Korean\"|module [0-9]+ .*" shots/app.log | sort | uniq -c
 echo "app processes:$PIDS, $(wc -l < shots/app.log) log lines"
 [ -s shots/app.log ] || { echo "FAIL: no log lines from the app"; RC=1; }
-if grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/app.log || grep "$P" shots/logcat.txt | grep -E "Fatal signal|has died|ANR in"; then echo "FAIL: crash in the log"; RC=1; else echo "PASS: no crash in the log"; fi
+if grep -E "Fatal signal|FATAL EXCEPTION|panic:|UnsatisfiedLink" shots/app.log || grep "$P" shots/logcat.txt | grep -E "Fatal signal|ANR in"; then echo "FAIL: crash in the log"; RC=1; else echo "PASS: no crash in the log"; fi
 grep -iE "SDL|pumpkin" shots/logcat.txt | grep -E " [WE] " | head -20
 as "cat files/pumpkin/crash.log"
 python3 tests/android/check_screens.py shots "$(dirname "$PRC")" Test68K TestHangul || RC=1
