@@ -23,9 +23,10 @@ for n in $(seq 20); do adb shell ime enable test.ime/.Keyboard 2>&1 | grep -q "U
 adb shell ime set test.ime/.Keyboard; sleep 2
 adb shell ime list -s
 adb shell am force-stop $P
-as "sed -i \"s/launcher = \\\"[A-Za-z0-9 ]*\\\"/launcher = \\\"Memo Pad\\\"/\" files/pumpkin/script/pumpkin_android.lua"
+as "sed -i \"s/ launcher = .*//\" files/pumpkin/script/pumpkin_android.lua"
 adb logcat -c
 adb shell am start -W -n $P/.PumpkinActivity >/dev/null; sleep 15
+tap 294 506; sleep 3                       # Memo Pad from the Launcher's dock, as a person does
 tap 37 305; adb exec-out screencap -p > shots/memo_new.png
 tap 101 465; sleep 3
 adb exec-out screencap -p > shots/memo_keyboard.png

@@ -7,6 +7,7 @@
 # Each x,y is a tap on the 320x544 screen after the app is up. Extra databases:
 # EXTRA="a.pdb b.pdb". The phone's language: PALM_LANG=ko_KR.UTF-8. Results: tests/pc/out/<file>.png and <file>.log.
 # TYPING=file feeds keyboard and pen events, see typing.c.
+# FROM_LAUNCHER=1 starts the Launcher instead of the app, as on a phone.
 # Exit code: 0 the app started and kept running, 1 it did not, 2 usage.
 set -u
 PRC=${1:-}; SECS=${2:-6}; shift; shift
@@ -20,7 +21,7 @@ ln -s "$ROOT/bin" "$RUN/bin"
 cp "$PRC" ${EXTRA:-} "$RUN/vfs/app_install/"
 NAME=$(head -c 32 "$PRC" | tr -d '\000')
 sed -e "s/fullscreen = true/fullscreen = false/" -e "s/dia_trim = 12/dia_trim = 0/" \
-    -e "s/^  mode     = 1,/  mode     = 1, launcher = \"$NAME\",/" \
+    -e "s/^  mode     = 1,/  mode     = 1, $([ -n "${FROM_LAUNCHER:-}" ] || echo "launcher = \"$NAME\",")/" \
     "$ROOT/script/pumpkin_android.lua" > "$RUN/script/run.lua"
 if [ -n "${TYPING:-}" ] && [ ! "$OUT/typing.so" -nt "$HERE/typing.c" ]; then cc -shared -fPIC -o "$OUT/typing.so" "$HERE/typing.c" -ldl -lSDL2 || exit 2; fi
 cat > "$RUN/go.sh" <<EOF
@@ -37,5 +38,5 @@ echo "run directory: $RUN"
 echo "$ID: screenshot tests/pc/out/$ID.png, log tests/pc/out/$ID.log"
 echo "not implemented calls:"; grep -o '[A-Za-z0-9]* not implemented' "$OUT/$ID.log" | sort | uniq -c
 if grep -q "panic: \|SysFatalAlert" "$OUT/$ID.log"; then echo "FAIL"; grep -o "panic: .*" "$OUT/$ID.log" | sort -u; exit 1; fi
-grep -q "launch name \"$NAME\"\|starting \"$NAME\"" "$OUT/$ID.log" || { echo "FAIL: $NAME did not start"; exit 1; }
+[ -n "${FROM_LAUNCHER:-}" ] || grep -q "launch name \"$NAME\"\|starting \"$NAME\"" "$OUT/$ID.log" || { echo "FAIL: $NAME did not start"; exit 1; }
 echo "PASS"

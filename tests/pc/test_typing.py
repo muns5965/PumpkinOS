@@ -8,7 +8,8 @@ import concurrent.futures, glob, os, shutil, subprocess, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 out = os.path.join(here, "out")
-KEYBOARD, NEW, DONE = "tap 101 465", "tap 37 305", "tap 28 305"
+# Memo Pad is opened from the Launcher: started directly it hid a bug
+MEMO, KEYBOARD, NEW, DONE = "tap 294 512", "tap 101 465", "tap 37 305", "tap 28 305"
 
 
 class Keyboard:
@@ -56,15 +57,15 @@ tests = {
 
 def run(name, kb, want, lang="ko_KR.UTF-8"):
     script = os.path.join(out, f"typing_{name}.txt")
-    lines = ["wait 6000", NEW, "wait 700", KEYBOARD, "wait 500"] + kb.lines + ["wait 700"]
+    lines = ["wait 6000", MEMO, "wait 2500", NEW, "wait 700", KEYBOARD, "wait 500"] + kb.lines + ["wait 700"]
     empty = want is None
     if empty: lines += ["text x"]; want = "x"
     lines += [DONE, "wait 1500"]
     with open(script, "w", encoding="utf-8", errors="surrogatepass") as f: f.write("\n".join(lines) + "\n")
-    env = dict(os.environ, PALM_LANG=lang, TYPING=script)
+    env = dict(os.environ, PALM_LANG=lang, FROM_LAUNCHER="1", TYPING=script)
     prc = os.path.join(out, f"typing_{name}.prc")
     shutil.copy(os.path.join(here, "../../vfs/app_install/MemoPad.prc"), prc)
-    p = subprocess.run([os.path.join(here, "run_prc.sh"), prc, "14"], env=env, capture_output=True, text=True)
+    p = subprocess.run([os.path.join(here, "run_prc.sh"), prc, "17"], env=env, capture_output=True, text=True)
     d = p.stdout.split("run directory: ")[1].split("\n")[0]
     os.remove(prc)
     recs = []

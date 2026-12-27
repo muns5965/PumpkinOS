@@ -1124,7 +1124,8 @@ static void printApp(launcher_data_t *data, launcher_item_t *item, int x, int y,
     WinCopyRectangle(inverted && item->invIconWh ? item->invIconWh : item->iconWh, WinGetDisplayWindow(), &rect, x, y, winPaint);
   }
 
-  old = NULL;
+  // the task keeps this language for the application it runs next
+  old = LanguageGet();
   if (item->localeIndex != 0xffff && data->lang[item->localeIndex]) {
     old = LanguageSelect(data->lang[item->localeIndex]);
   }
@@ -1255,7 +1256,8 @@ static void printAppSmall(launcher_data_t *data, launcher_item_t *item, int x, i
     }
   }
 
-  old = NULL;
+  // the task keeps this language for the application it runs next
+  old = LanguageGet();
   if (item && item->localeIndex != 0xffff && data->lang[item->localeIndex]) {
     old = LanguageSelect(data->lang[item->localeIndex]);
   }
