@@ -6,7 +6,7 @@
 #include "vfs.h"
 #include "pumpkin.h"
 #include "navigator.h"
-#include "language.h"
+#include "hostkey.h"
 #include "xalloc.h"
 #include "debug.h"
 
@@ -32,52 +32,8 @@ typedef struct {
   UInt16 repeatingButtonID;
   void *repeatingButtonP;
   Boolean penMove;
-  // The last characters from the host keyboard, newest in the lowest bit: 1 if
-  // the application has no such character and did not get it. The keyboard
-  // sends a backspace for each of them that it takes back.
-  UInt32 typedMissing;
-  int typedCount;
-  Boolean typedNotice;
+  host_typing_t typing;
 } evt_module_t;
-
-static void typedReset(evt_module_t *module) {
-  module->typedMissing = 0;
-  module->typedCount = 0;
-}
-
-// Notes a key from the host. Returns false if the application must not get it.
-static Boolean typedKey(evt_module_t *module, int key) {
-  Boolean missing;
-
-  if (key & WINDOW_KEY_CHAR) {
-    missing = pumpkin_from_unicode(key & WINDOW_KEY_CHAR_MASK) == 0;
-    module->typedMissing = (module->typedMissing << 1) | (missing ? 1 : 0);
-    if (module->typedCount < 32) module->typedCount++;
-    if (missing) {
-      language_t *lang = LanguageGet();
-      UInt32 cp = key & WINDOW_KEY_CHAR_MASK;
-      char buf[128];
-      debug(DEBUG_INFO, PALMOS_MODULE, "no character for U+%04X", cp);
-      if (cp >= 0x3131 && cp <= 0xD7A3 && !module->typedNotice) {
-        // this should not happen: say why instead of dropping it silently
-        module->typedNotice = true;
-        sys_snprintf(buf, sizeof(buf)-1, "U+%04X: no Korean text here (language %d, module %s)",
-          cp, (int)PrefGetPreference(prefLanguage), lang ? (lang->fromUnicode ? "without this character" : "old") : "missing");
-        pumpkin_notice(buf);
-      }
-    }
-    return !missing;
-  }
-  if (key == '\b' && module->typedCount > 0) {
-    missing = module->typedMissing & 1;
-    module->typedMissing >>= 1;
-    module->typedCount--;
-    return !missing;
-  }
-  if (key != '\b') typedReset(module);
-
-  return true;
-}
 
 #define lastRegularEvent attnIndicatorSelectEvent
 
@@ -524,7 +480,7 @@ int EvtPumpEvents(Int32 timeoutUs) {
 
   switch (ev) {
     case MSG_KEYDOWN:
-      if (!typedKey(module, key)) break;
+      if (!hostTypedKey(&module->typing, key)) break;
       switch (key) {
         case WINDOW_KEY_SHIFT:
           r = sendKeyDown(modKeyDownEvent, 0, 0, shiftKeyMask);
@@ -605,7 +561,7 @@ int EvtPumpEvents(Int32 timeoutUs) {
 
       if ((buttons & 0x03)) {
         module->penDown = 1;
-        typedReset(module);
+        hostTypedReset(&module->typing);
 
 /*
         event.eType = penMoveEvent;

@@ -9,18 +9,11 @@ import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.BatteryManager;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.util.Log;
-import android.view.DisplayCutout;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.WindowInsets;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
 import java.io.File;
@@ -79,11 +72,7 @@ public class PumpkinActivity extends SDLActivity {
             setIntent(new Intent(Intent.ACTION_MAIN));
         }
         super.onCreate(savedInstanceState);
-        getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(this::moveForKeyboard);
-        getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
-            v.post(this::moveForKeyboard);
-            return v.onApplyWindowInsets(insets);
-        });
+        extras.watchKeyboard();
         // sticky: the current state is delivered right away, then each change
         sendBattery(registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
     }
@@ -257,76 +246,30 @@ public class PumpkinActivity extends SDLActivity {
         return clean + ext;
     }
 
-    // Back is the Palm Home button; pressed again within two seconds it closes
-    // PumpkinOS.
-    private static final long BACK_AGAIN_MS = 2000;
-    private long lastBack = -BACK_AGAIN_MS;
-    private boolean closing;
-    private Toast backToast;
-
-    // Returns true if this press closes the app and must not reach PumpkinOS.
-    private boolean backPressed() {
-        long now = SystemClock.uptimeMillis();
-        if (closing) return true;
-        if (now - lastBack >= BACK_AGAIN_MS) {
-            lastBack = now;
-            backToast = Toast.makeText(this, R.string.back_again, Toast.LENGTH_SHORT);
-            backToast.show();
-            return false;
-        }
-        closing = true;
-        if (backToast != null) backToast.cancel();
-        Log.i(TAG, "closing");
-        // PumpkinOS stops its apps and saves the preferences, SDL_main returns
-        // and SDL finishes this activity. If that hangs, close anyway.
-        SDLActivity.nativeSendQuit();
-        new Handler(Looper.getMainLooper()).postDelayed(this::finishAndRemoveTask, 4000);
-        return true;
-    }
-
-    // A tap moves the Palm insertion point, so the character being composed is
-    // finished where it is and the keyboard starts again with empty text.
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN && mTextEdit != null && isScreenKeyboardShown()) {
-            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            imm.restartInput(mTextEdit);
-            Log.i(TAG, "new keyboard text after a tap");
-        }
-        return super.dispatchTouchEvent(event);
-    }
-
-    // While the keyboard is open, the Palm screen moves up over the empty strip
-    // above it, as far as the camera cutout, so that less of it is covered.
-    private void moveForKeyboard() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || mSurface == null) return;
-        WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
-        float up = 0;
-        if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
-            int w = mSurface.getWidth(), h = mSurface.getHeight();
-            int covered = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            float screen = Math.min(h, w * PALM_HEIGHT / PALM_WIDTH);
-            float strip = (h - screen) / 2;
-            DisplayCutout cutout = insets.getDisplayCutout();
-            float room = strip - (cutout == null ? 0 : cutout.getSafeInsetTop());
-            up = Math.max(0, Math.min(room, covered - strip));
-        }
-        if (mSurface.getTranslationY() != -up) {
-            Log.i(TAG, "screen moved up by " + up);
-            mSurface.setTranslationY(-up);
-        }
-    }
-
-    // the whole screen with the dock, as in script/pumpkin_android.lua
-    private static final float PALM_WIDTH = 320, PALM_HEIGHT = 532;
-
     // SDL leaves the volume keys to Android. PumpkinOS uses them as the Palm
     // scroll up and down buttons instead, so they don't change the volume
     // while PumpkinOS is in front.
+    // Back button and on-screen keyboard, kept in PhoneExtras
+    private final PhoneExtras extras = new PhoneExtras(this);
+
+    static android.view.View surface() {
+        return mSurface;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        extras.touch(event, mTextEdit, isScreenKeyboardShown());
+        return super.dispatchTouchEvent(event);
+    }
+
+    static void sendQuit() {
+        SDLActivity.nativeSendQuit();
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
-        if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && backPressed()) {
+        if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && extras.backPressed()) {
             return true;
         }
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -353,7 +296,7 @@ public class PumpkinActivity extends SDLActivity {
         }
         super.onDestroy();
         // the native code is not made to start twice in one process
-        if (closing) System.exit(0);
+        if (extras.closing()) System.exit(0);
     }
 
     private static void sendBattery(Intent intent) {

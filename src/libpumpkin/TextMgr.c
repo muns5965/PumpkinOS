@@ -2,55 +2,9 @@
 
 #include "debug.h"
 
-#include "pumpkin.h"
+#include "mbcs.h"
 
 #define PALMOS_MODULE "Text"
-
-// Reads the character at an offset in the language's encoding and returns its
-// size, 1 or 2 bytes. The text functions do not depend on the current font,
-// but pumpkin_next_char() does: symbol fonts have single byte codes.
-static UInt16 TxtDecode(const Char *text, UInt32 offset, WChar *ch) {
-  FontID old;
-  UInt32 w, n;
-
-  w = (UInt8)text[offset];
-  n = 1;
-  if (w >= 0x80 && text[offset + 1]) {
-    old = FntSetFont(stdFont);
-    n = pumpkin_next_char((UInt8 *)text, offset, offset + 2, &w);
-    FntSetFont(old);
-    if (n != 2 || w > 0xFFFF) {
-      w = (UInt8)text[offset];
-      n = 1;
-    }
-  }
-  if (ch) *ch = w;
-
-  return n;
-}
-
-// The start of the character that has the byte at offset. A byte below 0x80
-// is always the end of a character, so the search starts after the last one.
-static UInt32 TxtCharStart(const Char *text, UInt32 offset) {
-  UInt32 i, n;
-
-  for (i = offset; i > 0 && (text[i - 1] & 0x80); i--);
-  for (;;) {
-    n = TxtDecode(text, i, NULL);
-    if (i + n > offset) return i;
-    i += n;
-  }
-}
-
-static Boolean TxtIsDouble(WChar ch) {
-  Char s[3];
-
-  if (ch <= 0xFF) return false;
-  s[0] = ch >> 8;
-  s[1] = ch & 0xFF;
-  s[2] = 0;
-  return TxtDecode(s, 0, NULL) == 2;
-}
 
 UInt8 TxtByteAttr(UInt8 inByte) {
   debug(DEBUG_ERROR, PALMOS_MODULE, "TxtByteAttr not implemented");
@@ -95,7 +49,7 @@ UInt16 TxtCharAttr(WChar inChar) {
     attr = charAttr_XA | charAttr_UP;
   } else if (inChar >= 32 && inChar < 128) {
     attr = charAttr_XA | charAttr_PU;
-  } else if (TxtIsDouble(inChar)) {
+  } else if (mbTxtIsDouble(inChar)) {
     attr = charAttr_XA;
   }
   // XXX missing: charAttrGraph, charAttrDelim
@@ -123,8 +77,8 @@ UInt16 TxtGetPreviousChar(const Char *inText, UInt32 inOffset, WChar *outChar) {
     if (outChar) *outChar = 0;
     return 0;
   }
-  start = TxtCharStart(inText, inOffset - 1);
-  TxtDecode(inText, start, outChar);
+  start = mbTxtCharStart(inText, inOffset - 1);
+  mbTxtDecode(inText, start, outChar);
   return inOffset - start;
 }
 
@@ -133,13 +87,13 @@ UInt16 TxtGetPreviousChar(const Char *inText, UInt32 inOffset, WChar *outChar) {
 // is not NULL upon entry, it points to the character at inOffset upon return.
 
 UInt16 TxtGetNextChar(const Char *inText, UInt32 inOffset, WChar *outChar) {
-  return inText ? TxtDecode(inText, inOffset, outChar) : 1;
+  return inText ? mbTxtDecode(inText, inOffset, outChar) : 1;
 }
 
 WChar TxtGetChar(const Char *inText, UInt32 inOffset) {
   WChar c = 0;
 
-  if (inText) TxtDecode(inText, inOffset, &c);
+  if (inText) mbTxtDecode(inText, inOffset, &c);
   return c;
 }
 
@@ -208,8 +162,8 @@ WChar TxtCharBounds(const Char *inText, UInt32 inOffset, UInt32 *outStart, UInt3
   UInt16 n;
 
   if (inText) {
-    start = TxtCharStart(inText, inOffset);
-    n = TxtDecode(inText, start, &c);
+    start = mbTxtCharStart(inText, inOffset);
+    n = mbTxtDecode(inText, start, &c);
     if (outStart) *outStart = start;
     if (outEnd) *outEnd = start + n;
   }
@@ -218,7 +172,7 @@ WChar TxtCharBounds(const Char *inText, UInt32 inOffset, UInt32 *outStart, UInt3
 }
 
 UInt32 TxtGetTruncationOffset(const Char *inText, UInt32 inOffset) {
-  return inText && inOffset ? TxtCharStart(inText, inOffset) : 0;
+  return inText && inOffset ? mbTxtCharStart(inText, inOffset) : 0;
 }
 
 UInt32 TxtGetWordWrapOffset(const Char *iTextP, UInt32 iOffset) {
@@ -248,7 +202,7 @@ CharEncodingType TxtNameToEncoding(const Char* iEncodingName) {
 
 // Determine whether a character is valid character given the Palm OS character encoding.
 Boolean TxtCharIsValid(WChar inChar) {
-  return inChar < 256 || TxtIsDouble(inChar);
+  return inChar < 256 || mbTxtIsDouble(inChar);
 }
 
 Boolean TxtFindString(const Char *inSourceStr, const Char *inTargetStr, UInt32 *outPos, UInt16 *outLength) {

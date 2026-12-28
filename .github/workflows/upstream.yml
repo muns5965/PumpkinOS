@@ -1,0 +1,41 @@
+name: Upstream check
+# Merges the current zenibako/PumpkinOS into a copy of korean-cp949, without
+# pushing anything, and runs the PC tests. It fails, with the names of the files,
+# if the merge has conflicts. GitHub runs the schedule only when this file is on
+# the default branch.
+on:
+  push:
+    branches: [korean-cp949]
+  schedule:
+    - cron: "23 20 * * 0" # Monday 05:23 in Korea
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: korean-cp949, fetch-depth: 0, persist-credentials: false }
+      - name: Merge the original
+        id: merge
+        run: |
+          git fetch -q https://github.com/zenibako/PumpkinOS HEAD
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "Nothing new in the original." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          { echo "New in the original:"; git log --format='- %h %s' HEAD..FETCH_HEAD; } >> "$GITHUB_STEP_SUMMARY"
+          if ! git -c user.name=check -c user.email=check@localhost merge --no-edit -q FETCH_HEAD; then
+            { echo; echo "Conflicts:"; git diff --name-only --diff-filter=U | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::The original does not merge without conflicts, see the summary"
+            exit 1
+          fi
+          echo "new=yes" >> "$GITHUB_OUTPUT"
+      - name: Tools
+        if: steps.merge.outputs.new == 'yes'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libsdl2-dev libunicorn-dev gcc-m68k-linux-gnu binutils-m68k-linux-gnu python3-pil xvfb xdotool imagemagick
+      - name: Build and test the merged sources
+        if: steps.merge.outputs.new == 'yes'
+        run: make -C src && tests/pc/build_test_prc.sh && make -C src/MemoPad && tests/pc/test_typing.py && tests/pc/test_fonts.py
