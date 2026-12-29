@@ -1,63 +1,60 @@
-# PumpkinOS
-PumpkinOS is a re-implementation of PalmOS that runs on modern architectures (x86, ARM, etc).
-It is not your average PalmOS emulator (it does NOT require a PalmOS ROM), but it can run m68K PalmOS applications.
-For a series of articles describing various aspects of PumpkinOS, look here: https://pmig96.wordpress.com/category/palmos/.
+# PumpkinOS 안드로이드 (한글판)
 
-![](/screenshots/pumpkinos.png)
+팜 ROM 없이 팜 OS 앱(PRC)을 안드로이드에서 실행하는 앱입니다. CJKOS 없이 안드로이드 키보드로 한글을 입력합니다.
 
-Launcher is the first application that runs when PumpkinOS starts. It shows a panel from which you can start other applications.
-Preferences will eventually contain all preference options for configuring PumpkinOS.
-Command is a command shell, still experimental. This release does not contain the four classic PIM applications from PalmOS.
-They can still be compiled from source.
+PumpkinOS를 다시 구현한 [migueletto/PumpkinOS](https://github.com/migueletto/PumpkinOS)와 그 안드로이드판 [zenibako/PumpkinOS](https://github.com/zenibako/PumpkinOS)를 바탕으로 합니다. 원본 설명은 [docs/README_original.md](docs/README_original.md)에 그대로 옮겼습니다.
 
-## Licensing
-PumpkinOS is licensed under the GPL v3.
-The license directory contains information on specific licenses of the various components used in PumpkinOS.
-If you think something is missing and/or incorrect, please let me know.
+개발 중인 시험판입니다. 모든 팜 앱이 동작하지는 않습니다.
 
-## Building
-You have to build PumpkinOS from source. No IDE is required, you can build from the command line.
-If you use 64-bits Windows, you can use MSYS2 (https://www.msys2.org/). Download the installer and follow the instructions there.
-Open a MINGW64 terminal (the one with the blue 'M' icon) and install these additional packages:
+**한글판 소스는 [`korean-cp949` 브랜치](https://github.com/muns5965/PumpkinOS/tree/korean-cp949)에 있습니다.**
 
-    pacman -S gcc binutils make git
+## 요구 사항
 
-If you are using a 64-bits Linux-based OS (like Debian, Ubuntu, etc), you also need gcc, binutils, make and git. If you are a developer,
-there is a chance you already have those. If they are not installed, follow the instructions to download additional packages on your specific Linux distribution.
-You must also install the SDL2 development package (the package that contains the libraries and the headers). On a Debian distribution the command is:
+- 안드로이드 8.0 이상
+- 64비트 ARM(arm64-v8a) 기기
 
-    sudo apt install gcc binutils make git libsdl2-dev
+## 설치
 
-On Windows 11 and recent releases of Windows 10, it is also possible to build PumpkinOS on WSL2 (Windows Subsystem for Linux, version 2). 
-Open a WSL2 terminal and follow the same instructions for a Linux build.
+1. [Actions의 Android APK](https://github.com/muns5965/PumpkinOS/actions/workflows/android.yml?query=branch%3Akorean-cp949)에서 성공한 최근 실행을 엽니다. (GitHub 로그인 필요)
+2. `PumpkinOS-debug-apk`를 내려받아 압축을 풀고 APK를 설치합니다.
 
-From here on, the instructions are the same for Linux, WSL2 and MINGW64. Clone the PumpkinOS repository:
+업데이트할 때는 앱을 지우지 말고 덮어 설치하세요. 지우면 메모와 설치한 팜 앱도 함께 지워집니다.
 
-    git clone https://github.com/migueletto/PumpkinOS.git
+## 사용법
 
-Go to the source directory of the PumpkinOS repository you have just cloned and run make:
+| 하려는 일 | 방법 |
+|---|---|
+| PRC·PDB 설치 | 파일을 "다른 앱으로 열기" 또는 "공유"로 PumpkinOS에 보내기 |
+| 팜 Home 버튼 | 뒤로 가기 한 번 |
+| 앱 종료 | 뒤로 가기 두 번 (2초 안에) |
+| 팜 위·아래 버튼 | 음량 버튼 |
 
-    cd PumpkinOS/src
-    make
+## 한글
 
-If everything goes well, you will have a pumpkin executable in the root directory, some dynamic libraries in the bin directory, and some PRC files in the vfs/app_install directory.
+- 휴대폰 언어 설정과 관계없이 안드로이드 키보드로 입력합니다.
+- 팜 앱에는 CP949로 저장합니다.
+- 글꼴
 
-## Running
-On 64-bits Windows, run pumpkin.bat. On Linux or WSL2, run pumpkin.sh. PumpkinOS will open on a new window.
+| 용도 | 글꼴 |
+|---|---|
+| 기본 | Neo둥근모 16px |
+| 작은 글꼴 선택 | MGalmuri 12px |
+| 큰 글꼴 | Pumpkin Hangul 20px (MGalmuri15 바탕, KS X 1001 2,350자, 다듬는 중) |
 
-When you run PumpkinOS, all PRCs inside vfs/app_install will be removed and expanded into folders inside vfs/app_storage.
-Please keep in mind that everything is pretty much experimental at this stage, so expect a few issues here and there.
-On debug compilations, after either a successful or an unsuccessful run you will find a pumpkin.log file on the root directory.
-If something goes wrong, look for lines marked with an "E" on the third column of this file.
-You can reach me for questions (and send me your log file if you wish).
+## 안드로이드용 빌드
 
-PumpkinOS supports Drag & Drop functionality. You can drag a PalmOS PRC file over its window and 
-it will be installed and show up in the Launcher. You can also manually copy PRCs to the vfs/app_install directory and restart PumpkinOS.
+Android SDK와 NDK, Java 17 이상, make, curl이 필요합니다.
 
-If you really want to, you can debug PumpkinOS with gdb on Windows, Linux and WSL2. On Windows, edit pumpkin.bat and change the last line to:
+```sh
+git checkout korean-cp949
+./build_android.sh           # android/app/build/outputs/apk/debug/app-debug.apk
+./build_android.sh install   # 빌드한 뒤 연결된 기기에 설치
+```
 
-    gdb.exe --args .\pumpkin.exe -d 1 -f pumpkin.log -s libscriptlua .\script\pumpkin.lua
+`korean-cp949` 브랜치에 올리면 GitHub Actions가 빌드와 시험을 하고, 저장소 Secrets의 키로 서명합니다. 포크에서는 자신의 키가 필요합니다([android/sign.sh](https://github.com/muns5965/PumpkinOS/blob/korean-cp949/android/sign.sh)).
 
-On Linux and WSL2 edit pumpkin.sh and change the last line to:
+PC(Linux, Windows)용 빌드는 [원본 설명](docs/README_original.md#building)을 참고하세요.
 
-    gdb --args ./pumpkin -d 1 -f pumpkin.log -s libscriptlua ./script/pumpkin.lua
+## 라이선스
+
+GPL v3입니다. 구성 요소와 글꼴(SIL OFL 1.1)의 라이선스는 [licenses/](https://github.com/muns5965/PumpkinOS/tree/korean-cp949/licenses)에 있습니다.
