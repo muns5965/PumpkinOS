@@ -8,6 +8,30 @@ PumpkinOS를 다시 구현한 [migueletto/PumpkinOS](https://github.com/miguelet
 
 **한글판 소스는 [`korean-cp949` 브랜치](https://github.com/muns5965/PumpkinOS/tree/korean-cp949)에 있습니다.**
 
+## 화면
+
+| 런처 | 메모 (기본 글꼴) | 메모 (큰 글꼴) | 메모 목록 |
+|---|---|---|---|
+| ![런처](docs/screenshots/launcher.png) | ![메모 기본 글꼴](docs/screenshots/memo.png) | ![메모 큰 글꼴](docs/screenshots/memo_large.png) | ![메모 목록](docs/screenshots/memo_list.png) |
+
+PC(Linux) 빌드를 휴대폰과 같은 화면 배치로 실행해 찍은 것입니다.
+
+## 원본 대비 변경 사항
+
+기준은 [zenibako/PumpkinOS `f9760ab`](https://github.com/zenibako/PumpkinOS/commit/f9760abd287b409c962ce74c7b2b5a11e179f759) (2026-12-17, 앱 버전 0.1)이고, 이 저장소의 앱 버전은 0.2입니다.
+
+| 구분 | 변경 내용 |
+|---|---|
+| 한글 | CP949 표시·저장, 안드로이드 키보드 조합 입력, 휴대폰 언어와 관계없이 동작 |
+| 글꼴 | 한글 16px·12px·20px 글꼴 추가, 글꼴을 바꾸면 입력란 다시 그리기 |
+| 키보드 | 방향키와 붙여넣기 지원, 키보드가 열리면 화면을 위로 이동 |
+| 화면 | 전자잉크용 4단계 회색에서 전체 컬러로 변경, 화면 주변 깜박임 수정, 독 아이콘 원래 색 |
+| 조작 | 뒤로 가기 두 번으로 종료 |
+| 설치·업데이트 | 고정 서명 키, 빌드마다 버전 표시 |
+| 관리 | APK 자동 빌드, PC·에뮬레이터 시험, 원본 병합 확인 |
+
+PRC·PDB 열기/공유 설치와 음량 버튼 스크롤은 원본에 있던 기능입니다.
+
 ## 요구 사항
 
 - 안드로이드 8.0 이상
