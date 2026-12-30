@@ -119,8 +119,9 @@ static int socket_select(int socket, uint32_t us, int nf) {
   FD_ZERO(&fds);
   FD_SET(socket, &fds);
 
-  tv.tv_sec = 0;
-  tv.tv_usec = us;
+  // Android rejects tv_usec >= 1000000 with EINVAL
+  tv.tv_sec = us / 1000000;
+  tv.tv_usec = us % 1000000;
   n = select(nf ? (socket + 1) : 0, &fds, NULL, NULL, us == ((uint32_t)-1) ? NULL : &tv);
 
   if (n == -1) {
@@ -971,8 +972,9 @@ int sys_select_fds(int nfds, sys_fdset_t *readfds, sys_fdset_t *writefds, sys_fd
 #endif
 
   if (timeout) {
-    tv.tv_sec = timeout->tv_sec;
-    tv.tv_usec = timeout->tv_usec;
+    // callers (NetLib, connect) may put more than one second in tv_usec
+    tv.tv_sec = timeout->tv_sec + timeout->tv_usec / 1000000;
+    tv.tv_usec = timeout->tv_usec % 1000000;
   }
 
 #if defined(WINDOWS)
@@ -2748,7 +2750,6 @@ static int sys_tcpip_connect(int sock, struct sockaddr *addr, int addrlen, uint3
 #ifndef WINDOWS
   if (fcntl(sock, F_SETFL, O_NONBLOCK) != 0) {
     debug_errno("SYS", "fcntl O_NONBLOCK");
-    closesocket(sock);
     return -1;
   }
 #endif
@@ -2756,7 +2757,6 @@ static int sys_tcpip_connect(int sock, struct sockaddr *addr, int addrlen, uint3
   if (connect(sock, addr, addrlen) == -1) {
     if (sys_errno() != EINPROGRESS) {
       debug_errno("SYS", "connect");
-      closesocket(sock);
       return -1;
     }
     sys_fdzero(&fds);
@@ -2766,12 +2766,22 @@ static int sys_tcpip_connect(int sock, struct sockaddr *addr, int addrlen, uint3
     r = sys_select_fds(sock+1, NULL, &fds, NULL, us == -1 ? NULL : &timeout);
     if (r == -1) {
       debug_errno("SYS", "connect");
-      closesocket(sock);
       return -1;
     }
     if (r == 0) {
       debug(DEBUG_ERROR, "SYS", "connect timeout");
-      closesocket(sock);
+      return -1;
+    }
+    // writable also when the connection failed
+    int err = 0;
+    socklen_t len = sizeof(err);
+    if (getsockopt(sock, SOL_SOCKET, SO_ERROR, (char *)&err, &len) != 0) {
+      debug_errno("SYS", "getsockopt SO_ERROR");
+      return -1;
+    }
+    if (err != 0) {
+      errno = err;
+      debug_errno("SYS", "connect");
       return -1;
     }
   }
