@@ -788,7 +788,8 @@ Boolean FldHandleEvent(FieldType *fldP, EventType *eventP) {
           debug(DEBUG_TRACE, PALMOS_MODULE, "FldHandleEvent penUp inside field %d", fldP->id);
           // the user tapped a line to type in: show the host's keyboard. Only
           // real taps come here, not focus set by the application
-          if (module->tapped == fldP && fldP->attr.usable && fldP->attr.editable) {
+          if (module->tapped == fldP && fldP->attr.usable && fldP->attr.editable &&
+              fldP->selFirstPos == fldP->selLastPos) { // not after dragging out a selection
             pumpkin_show_keyboard();
           }
         }
