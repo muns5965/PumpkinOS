@@ -18,6 +18,7 @@
 #endif
 #include "pumpkin.h"
 #include "RegistryMgr.h"
+#include "ssllibtrap.h"
 #include "debug.h"
 
 #include "logtrap.h"
@@ -2408,6 +2409,7 @@ static emu_state_t *emupalmos_new(void) {
 
 static void emupalmos_destroy(emu_state_t *state) {
   if (state) {
+    ssllibtrap_cleanup(state);
 #ifdef ARMEMU
     uint8_t *ram = pumpkin_heap_base();
     state->istate->armp->armFinish(state->arm);

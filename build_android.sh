@@ -126,6 +126,20 @@ if [ "$NO_UNICORN" != "1" ]; then
   MAKEVARS="$MAKEVARS UNICORN=$UNICORN_SRC UNICORN_LIB=$UNICORN_BUILD/libunicorn.a"
 fi
 
+# ---- Mbed TLS (SslLib: HTTPS for Palm applications) ----------------------
+
+# the version and its checksum are in script/mbedtls.sh
+MBEDTLS_DIR="$DEPS/mbedtls-android-$ABI"
+if [ ! -f "$MBEDTLS_DIR/install/lib/libmbedtls.a" ]; then
+  CMAKE=${CMAKE:-$(command -v cmake || ls -d "$ANDROID_HOME"/cmake/*/bin/cmake 2>/dev/null | sort -V | tail -1)}
+  [ -x "$CMAKE" ] || die "cmake not found: install it (brew install cmake, or the SDK Manager's CMake)"
+  echo "Building Mbed TLS for $ABI"
+  CMAKE="$CMAKE" "$ROOT/script/mbedtls.sh" "$MBEDTLS_DIR/work" "$MBEDTLS_DIR/install" \
+    -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$API
+fi
+MAKEVARS="$MAKEVARS MBEDTLS=$MBEDTLS_DIR/install"
+
 # ---- PumpkinOS -----------------------------------------------------------
 
 # no marker but libraries in bin: those come from a desktop build
