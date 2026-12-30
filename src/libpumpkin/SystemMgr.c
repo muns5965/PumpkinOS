@@ -357,6 +357,8 @@ Err SysLibLoad(UInt32 libType, UInt32 libCreator, UInt16 *refNumP) {
     *refNumP = CamLibRefNum;
   } else if (libType == PalmPhotoLibTypeID && libCreator == PalmPhotoLibCreatorID) {
     *refNumP = PhotoLibRefNum;
+  } else if (libType == sysFileTLibrary && libCreator == 'ssl0') {
+    *refNumP = SslLibRefNum;
   } else {
     *refNumP = 0;
   }
@@ -390,6 +392,8 @@ Err SysLibFind(const Char *nameP, UInt16 *refNumP) {
     *refNumP = CamLibRefNum;
   } else if (nameP && !StrCompare(nameP, PalmPhotoLibName)) {
     *refNumP = PhotoLibRefNum;
+  } else if (nameP && !StrCompare(nameP, "SslLib")) {
+    *refNumP = SslLibRefNum;
   } else {
     *refNumP = 0;
   }

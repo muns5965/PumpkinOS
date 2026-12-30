@@ -5,7 +5,7 @@ concurrency:
   cancel-in-progress: true
 on:
   push:
-    branches: [android-color-apk, korean-cp949]
+    branches: [android-color-apk, korean-cp949, feature/ssllib-mbedtls]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -y -q libsdl2-dev libunicorn-dev gcc-m68k-linux-gnu binutils-m68k-linux-gnu python3-pil xvfb xdotool imagemagick
-      - run: make -C src
+      - name: Mbed TLS
+        run: script/mbedtls.sh "$RUNNER_TEMP/mbedtls-work" "$RUNNER_TEMP/mbedtls"
+      - name: TLS certificate checks
+        run: tests/tls/run.sh "$RUNNER_TEMP/mbedtls"
+      - run: make -C src MBEDTLS="$RUNNER_TEMP/mbedtls"
       - run: tests/pc/build_test_prc.sh
       - run: |
           for a in Test68K TestHangul; do PALM_LANG=ko_KR.UTF-8 tests/pc/run_prc.sh tests/pc/out/$a.prc 8; done

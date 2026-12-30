@@ -6,6 +6,7 @@
 #include "pumpkin.h"
 #include "syslibs.h"
 #include "timeutc.h"
+#include "ptls.h"
 #include "debug.h"
 #include "xalloc.h"
 
@@ -154,6 +155,7 @@ NetHostInfoPtr NetLibGetHostByName(UInt16 libRefNum, const Char *nameP, NetHostI
       if (bufP) {
         MemSet(bufP, sizeof(NetHostInfoBufType), 0);
         r = &bufP->hostInfo;
+        ptls_note_host(ip, nameP); // for the SslLib certificate check
         StrNCopy(bufP->name, nameP, netDNSMaxDomainName);
         r->nameP = bufP->name;
 
