@@ -18,6 +18,10 @@
 #include "xalloc.h"
 
 typedef struct {
+  Coord x1, y1, x2, y2;
+} WinArea;
+
+typedef struct {
   UInt16 foreColor565;
   UInt16 backColor565;
   UInt16 textColor565;
@@ -47,6 +51,12 @@ typedef struct {
   UInt8 legacyDepth;
   Boolean littleEndian;
   int numPush;
+  // pixels drawn in one primitive are copied to the screen together: run
+  // is the line being drawn, block the lines of the same width before it
+  int batch;
+  WinHandle batchWindow;
+  Boolean batchBlock;
+  WinArea run, block;
 } win_module_t;
 
 typedef struct {
@@ -970,8 +980,72 @@ void WinAdjustCoordsInv(Coord *x, Coord *y) {
   pointFrom(module, module->density, x, y);
 }
 
+// Copying each pixel to the screen on its own (a lock, a surface copy and
+// the dirty rectangle every time) made up most of the drawing time. Inside a
+// batch neighbouring pixels are joined first. Only pixels which were drawn
+// are copied, never a rectangle around them: what is on the screen there may
+// come from another window.
+static void WinCopyArea(WinHandle wh, const WinArea *a) {
+  pumpkin_screen_dirty(wh, a->x1, a->y1, a->x2 - a->x1 + 1, a->y2 - a->y1 + 1);
+}
+
+// the run is complete: add it to the block, or show the block and start anew
+static void WinBatchRun(win_module_t *module) {
+  WinArea *run = &module->run, *block = &module->block;
+
+  if (module->batchBlock && run->x1 == block->x1 && run->x2 == block->x2 && run->y1 <= block->y2 + 1 && run->y2 >= block->y1 - 1) {
+    if (run->y1 < block->y1) block->y1 = run->y1;
+    if (run->y2 > block->y2) block->y2 = run->y2;
+  } else {
+    if (module->batchBlock) WinCopyArea(module->batchWindow, block);
+    *block = *run;
+    module->batchBlock = true;
+  }
+}
+
+static void WinBatchFlush(win_module_t *module) {
+  if (module->batchWindow) {
+    WinBatchRun(module);
+    WinCopyArea(module->batchWindow, &module->block);
+    module->batchWindow = NULL;
+    module->batchBlock = false;
+  }
+}
+
+static void WinBatchBegin(void) {
+  win_module_t *module = (win_module_t *)pumpkin_get_local_storage(win_key);
+
+  module->batch++;
+  pumpkin_dirty_region_mode(dirtyRegionBegin);
+}
+
+static void WinBatchEnd(void) {
+  win_module_t *module = (win_module_t *)pumpkin_get_local_storage(win_key);
+
+  if (module->batch > 0 && --module->batch == 0) WinBatchFlush(module);
+  pumpkin_dirty_region_mode(dirtyRegionEnd);
+}
+
 static void WinDirtyRegion(WinHandle wh, Coord x1, Coord y1, Coord x2, Coord y2) {
-  pumpkin_screen_dirty(wh, x1, y1, x2 - x1 + 1, y2 - y1 + 1);
+  win_module_t *module = (win_module_t *)pumpkin_get_local_storage(win_key);
+  WinArea a = { x1, y1, x2, y2 };
+
+  if (!module->batch || !wh) {
+    WinCopyArea(wh, &a);
+    return;
+  }
+
+  if (module->batchWindow != wh) {
+    WinBatchFlush(module);
+    module->batchWindow = wh;
+    module->run = a;
+  } else if (y1 == module->run.y1 && y2 == module->run.y2 && x1 <= module->run.x2 + 1 && x2 >= module->run.x1 - 1) {
+    if (x1 < module->run.x1) module->run.x1 = x1;
+    if (x2 > module->run.x2) module->run.x2 = x2;
+  } else {
+    WinBatchRun(module);
+    module->run = a;
+  }
 }
 
 static void WinPutBit(UInt32 b, WinHandle wh, Coord x, Coord y, WinDrawOperation mode, Boolean dbl, Boolean update) {
@@ -1166,7 +1240,7 @@ void WinEraseWindow(void) {
   char buf[64];
 
   if (module->drawWindow) {
-    pumpkin_dirty_region_mode(dirtyRegionBegin);
+    WinBatchBegin();
     WinGetBounds(module->drawWindow, &rect);
     debug(DEBUG_TRACE, "Window", "WinEraseWindow %s", WinGetDescr(module->drawWindow, buf, sizeof(buf)));
     module->swapColors = true;
@@ -1174,7 +1248,7 @@ void WinEraseWindow(void) {
       draw_hline(module, rect.topLeft.x, rect.topLeft.x + rect.extent.x - 1, y, blackPattern);
     }
     module->swapColors = false;
-    pumpkin_dirty_region_mode(dirtyRegionEnd);
+    WinBatchEnd();
   }
 }
 
@@ -1184,13 +1258,13 @@ void WinPaintPixel(Coord x, Coord y) {
   UInt32 c, d;
 
   if (module->drawWindow) {
-    pumpkin_dirty_region_mode(dirtyRegionBegin);
+    WinBatchBegin();
     bitmapP = WinGetBitmap(module->drawWindow);
     c = BmpGetBitDepth(bitmapP) == 16 ? module->foreColor565 : module->drawState.foreColor;
     bitmapP = WinGetBitmap(module->displayWindow);
     d = BmpGetBitDepth(bitmapP) == 16 ? module->foreColor565 : module->drawState.foreColor;
     WinPutBitDisplay(module, module->drawWindow, x, y, c, d, module->drawState.transferMode);
-    pumpkin_dirty_region_mode(dirtyRegionEnd);
+    WinBatchEnd();
   }
 }
 
@@ -1253,7 +1327,7 @@ void WinPaintPixels(UInt16 numPoints, PointType pts[]) {
 void WinPaintLine(Coord x1, Coord y1, Coord x2, Coord y2) {
   win_module_t *module = (win_module_t *)pumpkin_get_local_storage(win_key);
 
-  pumpkin_dirty_region_mode(dirtyRegionBegin);
+  WinBatchBegin();
   if (y1 == y2) {
     draw_hline(module, x1, x2, y2, module->drawState.pattern);
   } else if (x1 == x2) {
@@ -1261,7 +1335,7 @@ void WinPaintLine(Coord x1, Coord y1, Coord x2, Coord y2) {
   } else {
     draw_gline(module, x1, y1, x2, y2, module->drawState.pattern);
   }
-  pumpkin_dirty_region_mode(dirtyRegionEnd);
+  WinBatchEnd();
 }
 
 void WinPaintLines(UInt16 numLines, WinLineType lines[]) {
@@ -1322,7 +1396,7 @@ static void WinPaintRectangleF(const RectangleType *rP, Int16 width, Int16 corne
   cornerDiam = (cornerDiam + 1) / 2;
 
   if (rP && cornerDiam >= 0 && rP->extent.x > 0 && rP->extent.y > 0) {
-    pumpkin_dirty_region_mode(dirtyRegionBegin);
+    WinBatchBegin();
 
     x1 = rP->topLeft.x;
     y1 = rP->topLeft.y;
@@ -1355,7 +1429,7 @@ static void WinPaintRectangleF(const RectangleType *rP, Int16 width, Int16 corne
           }
         }
       }
-      pumpkin_dirty_region_mode(dirtyRegionEnd);
+      WinBatchEnd();
       return;
     }
 
@@ -1414,7 +1488,7 @@ static void WinPaintRectangleF(const RectangleType *rP, Int16 width, Int16 corne
       d++;
     }
 
-    pumpkin_dirty_region_mode(dirtyRegionEnd);
+    WinBatchEnd();
   }
 }
 
@@ -1478,7 +1552,7 @@ void WinInvertRectangle(const RectangleType *rP, UInt16 cornerDiam) {
 void WinFillLine(Coord x1, Coord y1, Coord x2, Coord y2) {
   win_module_t *module = (win_module_t *)pumpkin_get_local_storage(win_key);
 
-  pumpkin_dirty_region_mode(dirtyRegionBegin);
+  WinBatchBegin();
   if (y1 == y2) {
     draw_hline(module, x1, x2, y2, module->drawState.pattern);
   } else if (x1 == x2) {
@@ -1486,7 +1560,7 @@ void WinFillLine(Coord x1, Coord y1, Coord x2, Coord y2) {
   } else {
     draw_gline(module, x1, y1, x2, y2, module->drawState.pattern);
   }
-  pumpkin_dirty_region_mode(dirtyRegionEnd);
+  WinBatchEnd();
 }
 
 void WinFillRectangle(const RectangleType *rP, UInt16 cornerDiam) {
@@ -1494,7 +1568,7 @@ void WinFillRectangle(const RectangleType *rP, UInt16 cornerDiam) {
   Coord x1, y1, x2, y2, y, d, aux;
 
   if (rP) {
-    pumpkin_dirty_region_mode(dirtyRegionBegin);
+    WinBatchBegin();
     module->swapColors = true;
 
     x1 = rP->topLeft.x;
@@ -1525,7 +1599,7 @@ void WinFillRectangle(const RectangleType *rP, UInt16 cornerDiam) {
     }
 
     module->swapColors = false;
-    pumpkin_dirty_region_mode(dirtyRegionEnd);
+    WinBatchEnd();
   }
 }
 
@@ -1832,9 +1906,9 @@ void WinCopyBitmap(BitmapType *srcBmp, WinHandle dst, RectangleType *rect, Coord
   display = dst == module->displayWindow || WinGetField(dst, WindowFieldBitmapP) == WinGetField(module->displayWindow, WindowFieldBitmapP);
 
   if (dirtyRect && (dst == module->activeWindow || display)) {
-    pumpkin_dirty_region_mode(dirtyRegionBegin);
+    WinBatchBegin();
     WinDirtyRegion(dst, dirtyRect->topLeft.x, dirtyRect->topLeft.y, dirtyRect->topLeft.x+dirtyRect->extent.x-1, dirtyRect->topLeft.y+dirtyRect->extent.y-1);
-    pumpkin_dirty_region_mode(dirtyRegionEnd);
+    WinBatchEnd();
   }
 }
 
@@ -2013,7 +2087,7 @@ void WinBlitBitmap(BitmapType *bitmapP, WinHandle wh, const RectangleType *rect,
     }
     bcw = windowDepth  == 16 ? module->backColor565 : module->drawState.backColor;
 
-    pumpkin_dirty_region_mode(dirtyRegionBegin);
+    WinBatchBegin();
 
     t1 = sys_get_clock();
     display = wh == module->displayWindow || WinGetField(wh, WindowFieldBitmapP) == WinGetField(module->displayWindow, WindowFieldBitmapP);
@@ -2053,7 +2127,7 @@ void WinBlitBitmap(BitmapType *bitmapP, WinHandle wh, const RectangleType *rect,
       mode, srcRect.topLeft.x, srcRect.topLeft.y, srcRect.extent.x, srcRect.extent.y, BmpGetDescr(bitmapP, bbuf, sizeof(bbuf)), text,
       wx, wy, WinGetDescr(wh, wbuf, sizeof(wbuf)), module->drawState.coordinateSystem, dblw);
 
-    pumpkin_dirty_region_mode(dirtyRegionEnd);
+    WinBatchEnd();
     if (delete) BmpDelete(bitmapP);
   }
 }
@@ -2182,7 +2256,7 @@ static void WinDrawCharsC(uint8_t *chars, Int16 len, Coord x, Coord y, int max) 
       return;
     }
 
-    pumpkin_dirty_region_mode(dirtyRegionBegin);
+    WinBatchBegin();
 
     if (FntGetVersion(f) == 1) {
       density = BmpGetDensity(WinGetBitmap(module->drawWindow));
@@ -2285,7 +2359,7 @@ static void WinDrawCharsC(uint8_t *chars, Int16 len, Coord x, Coord y, int max) 
       }
     }
 
-    pumpkin_dirty_region_mode(dirtyRegionEnd);
+    WinBatchEnd();
   }
 }
 

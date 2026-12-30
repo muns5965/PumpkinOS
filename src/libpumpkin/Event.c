@@ -817,6 +817,14 @@ void EvtGetPenEx(Int16 *pScreenX, Int16 *pScreenY, Boolean *pPenDown, Boolean *p
 
   EvtPumpEvents(0);
   pumpkin_status(&x, &y, NULL, NULL, &buttonMask, NULL);
+  // Input is taken one event at a time, and a moving finger sends them
+  // faster than an app which redraws between two polls takes them: empty
+  // the queue while the pen is down, so that the position is not old.
+  // (The other events go to the event queue as usual.)
+  for (int i = 0; i < 32 && (buttonMask & 1); i++) {
+    EvtPumpEvents(0);
+    pumpkin_status(&x, &y, NULL, NULL, &buttonMask, NULL);
+  }
   if (pScreenX) *pScreenX = x;
   if (pScreenY) *pScreenY = y;
   if (pPenDown) *pPenDown = (buttonMask & 3) ? true : false;

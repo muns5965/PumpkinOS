@@ -51,8 +51,10 @@ tests = {
     "emoji_between": (K().steps("한\U0001F600글", "한\U0001F600", "한", ""), None),
     "unknown_composing": (K().steps("abc", "abc\u119e", "abc\u119e\u119e", "abc나"), "abc나"),
     # Options, Font, the fourth one: the text stays and the cursor is where the
-    # new font has it: after the second of two characters, 6 and 6 wide
-    "font_change": (K().set("한글한글").do("tap 50 10").do("wait 700").do("tap 190 12").do("wait 700").do("tap 190 34")
+    # new font has it: after the second of two characters, 6 and 6 wide.
+    # The wait lets the text be drawn first: a tap released before the app has
+    # seen it go down (nothing a finger does) does not open the menu
+    "font_change": (K().set("한글한글").do("wait 500").do("tap 50 10").do("wait 700").do("tap 190 12").do("wait 700").do("tap 190 34")
         .do("wait 900").do("tap 189 247").do("wait 400").do("tap 50 293").do("wait 900").tap(32, 38).steps("a", "a나"), "한글a나한글"),
     "enter": (K().steps("한글\n", "한글\nab"), "한글\nab"),
     "replace_word": (K().steps("guest hangul", "guest 한글"), "guest 한글"),

@@ -4313,7 +4313,7 @@ static void pumpkin_update_single_app(void) {
 static int pumpkin_event_single_app(int *key, int *mods, int *buttons, uint8_t *data, uint32_t *n, uint32_t usec) {
   int ev, arg1, arg2, wait;
   //int x, y;
-  int tmp;
+  int tmp, button;
 
   if ((ev = get_event(&arg1, &arg2, &tmp)) != 0) {
     *key = arg1;
@@ -4384,6 +4384,8 @@ static int pumpkin_event_single_app(int *key, int *mods, int *buttons, uint8_t *
           }
           break;
         case WINDOW_BUTTONDOWN:
+          // status() stores the position where the button number was
+          button = arg1;
           pumpkin_module.wp->status(pumpkin_module.w, &arg1, &arg2, &tmp);
           pumpkin_module.lastX = pumpkin_module.wp->average ? calibrate_x(arg1, arg2) : arg1;
           pumpkin_module.lastY = pumpkin_module.wp->average ? calibrate_y(arg1, arg2) : arg2;
@@ -4391,7 +4393,7 @@ static int pumpkin_event_single_app(int *key, int *mods, int *buttons, uint8_t *
             ev = 0;
             break;
           }
-          pumpkin_module.buttonMask |= arg1;
+          pumpkin_module.buttonMask |= button;
           pumpkin_module.tasks[0].penX = pumpkin_module.lastX;
           pumpkin_module.tasks[0].penY = pumpkin_module.lastY;
 /*
@@ -4407,6 +4409,9 @@ static int pumpkin_event_single_app(int *key, int *mods, int *buttons, uint8_t *
           ev = MSG_BUTTON;
           break;
         case WINDOW_BUTTONUP:
+          button = arg1;
+          // released also when the input area takes the event, below
+          pumpkin_module.buttonMask &= ~button;
           pumpkin_module.wp->status(pumpkin_module.w, &arg1, &arg2, &tmp);
           pumpkin_module.lastX = pumpkin_module.wp->average ? calibrate_x(arg1, arg2) : arg1;
           pumpkin_module.lastY = pumpkin_module.wp->average ? calibrate_y(arg1, arg2) : arg2;
@@ -4414,7 +4419,6 @@ static int pumpkin_event_single_app(int *key, int *mods, int *buttons, uint8_t *
             ev = 0;
             break;
           }
-          pumpkin_module.buttonMask &= ~arg1;
           *key = pumpkin_module.lastX;
           *mods = pumpkin_module.lastY;
           *buttons = 0;
@@ -4423,7 +4427,13 @@ static int pumpkin_event_single_app(int *key, int *mods, int *buttons, uint8_t *
         case WINDOW_MOTION:
           // Apps poll the pen (EvtGetPen), so motion is not forwarded to
           // them, but a Graffiti stroke in the input area needs every point.
+          // The position is kept up to date while the pen is down, or a
+          // polling app would only ever see where it was put down.
           ev = 0;
+          if (pumpkin_module.buttonMask & 1) {
+            pumpkin_module.tasks[0].penX = pumpkin_module.wp->average ? calibrate_x(arg1, arg2) : arg1;
+            pumpkin_module.tasks[0].penY = pumpkin_module.wp->average ? calibrate_y(arg1, arg2) : arg2;
+          }
           if (pumpkin_module.dia) {
             dia_stroke(pumpkin_module.dia,
               pumpkin_module.wp->average ? calibrate_x(arg1, arg2) : arg1,
