@@ -64,6 +64,15 @@ typedef struct {
   FieldType auxField;
   char buf[256];
   UInt16 rejected; // typed characters that did not fit, see FldHandleEvent
+  // what the last complete drawing put on the screen, so that scrolling can
+  // move those lines instead of drawing them again (see FldScrollField)
+  struct {
+    FieldType *field;
+    WinHandle window;
+    UInt32 hash;
+    UInt16 textLen, top;
+  } drawn;
+  UInt16 drawFrom, drawCount; // only these rows are drawn when drawCount > 0
 } fld_module_t;
 
 static void nop(Err err) {
@@ -185,6 +194,16 @@ static void debug_field_row(char *word, UInt16 len, UInt16 row, Boolean visible)
   }
 }
 
+static UInt32 FldTextHash(const FieldType *fldP) {
+  UInt32 hash = 2166136261u;
+  UInt16 i;
+
+  for (i = 0; i < fldP->textLen; i++) hash = (hash ^ (UInt8)fldP->text[i]) * 16777619u;
+  return hash;
+}
+
+#define SHOWN(row) (!module->drawCount || ((row) >= module->drawFrom && (row) < module->drawFrom + module->drawCount))
+
 static void FldRenderField(FieldType *fldP, Boolean setPos, Boolean draw, UInt16 offset, UInt16 *offsetRow, UInt16 *topOffset) {
   fld_module_t *module = (fld_module_t *)pumpkin_get_local_storage(fld_key);
   IndexedColorType fieldBack, fieldLine, fieldText, fieldBackHigh, oldb, oldf, oldt, oldBack, back;
@@ -248,7 +267,7 @@ static void FldRenderField(FieldType *fldP, Boolean setPos, Boolean draw, UInt16
           posFound = true;
         }
 
-        if (draw && row >= fldP->top && row < bottom) {
+        if (draw && row >= fldP->top && row < bottom && SHOWN(row)) {
           FldEraseToEol(fldP, x, y, th);
         }
         x = 1;
@@ -266,7 +285,7 @@ static void FldRenderField(FieldType *fldP, Boolean setPos, Boolean draw, UInt16
       } else {
         if (x + tw > fldP->rect.extent.x) {
           debug(DEBUG_TRACE, PALMOS_MODULE, "overflow x: %d + %d >= %d", x, tw, fldP->rect.extent.x);
-          if (draw && row >= fldP->top && row < bottom) {
+          if (draw && row >= fldP->top && row < bottom && SHOWN(row)) {
             FldEraseToEol(fldP, x, y, th);
           }
           if (x == 1) {
@@ -310,7 +329,7 @@ static void FldRenderField(FieldType *fldP, Boolean setPos, Boolean draw, UInt16
           posFound = true;
         }
 
-        if (draw && row >= fldP->top && row < bottom) {
+        if (draw && row >= fldP->top && row < bottom && SHOWN(row)) {
           if (fldP->attr.underlined) {
             WinDrawLine(fldP->rect.topLeft.x + x, fldP->rect.topLeft.y + y + th - 1,
                         fldP->rect.topLeft.x + fldP->rect.extent.x - 1, fldP->rect.topLeft.y + y + th - 1);
@@ -362,12 +381,12 @@ static void FldRenderField(FieldType *fldP, Boolean setPos, Boolean draw, UInt16
 
     if (draw) {
       if (row >= fldP->top && row < bottom) {
-        FldEraseToEol(fldP, x, y, th);
+        if (SHOWN(row)) FldEraseToEol(fldP, x, y, th);
         y += th;
         debug(DEBUG_TRACE, PALMOS_MODULE, "y %d -> %d", y, y + th);
         row++;
         for (; row < bottom; row++) {
-          FldEraseToEol(fldP, 0, y, th);
+          if (SHOWN(row)) FldEraseToEol(fldP, 0, y, th);
           y += th;
           debug(DEBUG_TRACE, PALMOS_MODULE, "y %d -> %d", y, y + th);
         }
@@ -385,6 +404,13 @@ static void FldRenderField(FieldType *fldP, Boolean setPos, Boolean draw, UInt16
       fldP->attr.visible = 1;
     }
 
+    if (draw) {
+      module->drawn.field = fldP;
+      module->drawn.window = WinGetDrawWindow();
+      module->drawn.textLen = fldP->textLen;
+      module->drawn.top = fldP->top;
+      module->drawn.hash = FldTextHash(fldP);
+    }
     FntSetFont(old);
 
     debug(DEBUG_TRACE, PALMOS_MODULE, "InsPtEnable(%d)", insPtEnable);
@@ -1178,6 +1204,41 @@ UInt16 FldGetTextLength(const FieldType *fldP) {
   return len;
 }
 
+// Show the field from another line. The lines which stay are moved on the
+// screen and only the new ones are drawn, which is several times faster than
+// drawing all of them. That is only right when the screen still shows the same
+// text from the old line, without a selection.
+static void FldScrollTo(FieldType *fldP, UInt16 top) {
+  fld_module_t *module = (fld_module_t *)pumpkin_get_local_storage(fld_key);
+  UInt16 old = fldP->top, lines = top > old ? top - old : old - top, visible;
+  RectangleType rect, vacated;
+  FontID font;
+  Coord th;
+
+  font = FntSetFont(fldP->fontID);
+  th = FntCharHeight();
+  FntSetFont(font);
+  visible = fldP->rect.extent.y / th;
+  fldP->top = top;
+
+  if (!fldP->attr.visible || lines >= visible || fldP->selFirstPos < fldP->selLastPos ||
+      module->drawn.field != fldP || module->drawn.window != WinGetDrawWindow() ||
+      module->drawn.top != old || module->drawn.textLen != fldP->textLen ||
+      module->drawn.hash != FldTextHash(fldP)) {
+    FldDrawField(fldP);
+    return;
+  }
+
+  InsPtEnable(false); // the cursor must not be moved with the text
+  rect = fldP->rect;
+  rect.extent.y = visible * th;
+  WinScrollRectangle(&rect, top > old ? winUp : winDown, lines * th, &vacated);
+  module->drawFrom = top > old ? top + visible - lines : top;
+  module->drawCount = lines;
+  FldDrawField(fldP);
+  module->drawCount = 0;
+}
+
 void FldScrollField(FieldType *fldP, UInt16 linesToScroll, WinDirectionType direction) {
   UInt16 top, visibleLines;
 
@@ -1203,8 +1264,7 @@ void FldScrollField(FieldType *fldP, UInt16 linesToScroll, WinDirectionType dire
     }
 
     if (fldP->top != top) {
-      fldP->top = top;
-      FldDrawField(fldP);
+      FldScrollTo(fldP, top);
     }
   }
   OUTV;
