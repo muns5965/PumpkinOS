@@ -60,6 +60,7 @@ static void nop(Err err);
 typedef struct {
   UInt16 penDownOffset;
   UInt16 penDownX, penDownY;
+  FieldType *tapped; // single-line field under the pen since penDown
   FieldType auxField;
   char buf[256];
   UInt16 rejected; // typed characters that did not fit, see FldHandleEvent
@@ -746,6 +747,7 @@ Boolean FldHandleEvent(FieldType *fldP, EventType *eventP) {
             module->penDownY = eventP->screenY - fldP->rect.topLeft.y;
             FldGrabFocusEx(fldP, true);
             module->penDownOffset = fldP->pos;
+            module->tapped = fldP->attr.singleLine ? fldP : NULL;
 
             MemSet(&event, sizeof(EventType), 0);
             event.eType = fldEnterEvent;
@@ -784,7 +786,13 @@ Boolean FldHandleEvent(FieldType *fldP, EventType *eventP) {
       case penUpEvent:
         if (RctPtInRectangle(eventP->screenX, eventP->screenY, &fldP->rect)) {
           debug(DEBUG_TRACE, PALMOS_MODULE, "FldHandleEvent penUp inside field %d", fldP->id);
+          // the user tapped a line to type in: show the host's keyboard. Only
+          // real taps come here, not focus set by the application
+          if (module->tapped == fldP && fldP->attr.usable && fldP->attr.editable) {
+            pumpkin_show_keyboard();
+          }
         }
+        module->tapped = NULL;
         break;
 
       case fldEnterEvent:

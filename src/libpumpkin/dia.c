@@ -128,6 +128,13 @@ void dia_set_native_keyboard(dia_t *dia, int on) {
   if (dia) dia->native_kbd = on;
 }
 
+// Opens the host's keyboard, leaving it alone if it is already open.
+void dia_show_keyboard(dia_t *dia) {
+  if (dia && dia->native_kbd && dia->wp->text_input) {
+    dia->wp->text_input(dia->w, 2);
+  }
+}
+
 void dia_set_mono(dia_t *dia, int mono) {
   if (dia) {
     dia->mono = mono;

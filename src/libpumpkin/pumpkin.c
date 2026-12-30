@@ -257,6 +257,7 @@ typedef struct {
   UInt32 launcher_creator;
   int dia_trim;
   int native_keyboard;
+  volatile int show_keyboard; // asked by an application, done by pumpkin_sys_event
   int fullrefresh;
   int osversion;
   int locked;
@@ -1224,6 +1225,11 @@ char *pumpkin_get_string_option(char *name) {
 // The input area's keyboard button opens the host's keyboard (Android).
 void pumpkin_set_native_keyboard(int on) {
   pumpkin_module.native_keyboard = on;
+}
+
+// Called from an application's thread; the window belongs to the main loop.
+void pumpkin_show_keyboard(void) {
+  pumpkin_module.show_keyboard = 1;
 }
 
 // Rows taken out of the input area's button row (see dia_init).
@@ -3797,6 +3803,14 @@ static void save_screen(void) {
   }
 }
 
+// only the thread which owns the window may open the host's keyboard
+static void open_asked_keyboard(void) {
+  if (pumpkin_module.show_keyboard) {
+    pumpkin_module.show_keyboard = 0;
+    if (pumpkin_module.dia) dia_show_keyboard(pumpkin_module.dia);
+  }
+}
+
 int pumpkin_sys_event(void) {
   uint64_t now;
   int arg1, arg2, w, h;
@@ -3828,6 +3842,8 @@ int pumpkin_sys_event(void) {
     if (ev == -1) return -1;
     if (!paused) break;
   }
+
+  open_asked_keyboard();
 
   if (ev == WINDOW_EXPOSE) {
     pumpkin_module.refresh = 1;
@@ -4328,6 +4344,8 @@ static int pumpkin_event_single_app(int *key, int *mods, int *buttons, uint8_t *
       int ms = left > 0 ? (int)(left / 1000) + 1 : 1;
       if (wait > ms) wait = ms;
     }
+
+    open_asked_keyboard();
 
     if ((ev = pumpkin_module.wp->event2(pumpkin_module.w, wait, &arg1, &arg2)) > 0) {
       switch (ev) {

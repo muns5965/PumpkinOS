@@ -286,6 +286,7 @@ int pumpkin_dia_get_trigger(void);
 int pumpkin_dia_set_state(int state);
 void pumpkin_set_dia_trim(int trim);
 void pumpkin_set_native_keyboard(int on);
+void pumpkin_show_keyboard(void);
 int pumpkin_dia_user_set_state(int state);
 void pumpkin_dia_init_state(int folded);
 int pumpkin_dia_get_state(void);

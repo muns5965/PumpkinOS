@@ -1569,7 +1569,10 @@ static int libsdl_window_text_input(window_t *_window, int show) {
   // SDL may report text input as active before the keyboard was ever shown,
   // and it ends text input when the keyboard is closed with Back: shown is
   // what was asked for here and SDL still agrees with
+  // -1 toggles; 2 opens it unless it is already open
+  if (show == 2 && window->text_on && SDL_IsTextInputActive()) return 1;
   if (show < 0) show = !(window->text_on && SDL_IsTextInputActive());
+  else if (show > 1) show = 1;
   window->text_on = show;
   if (show) {
     // the text "caret" at the top, so the host does not pan the screen up
