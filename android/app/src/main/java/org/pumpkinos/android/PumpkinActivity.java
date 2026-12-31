@@ -13,6 +13,7 @@ import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -90,9 +91,11 @@ public class PumpkinActivity extends SDLActivity {
     private static final long COVER_SETTLE_MS = 300, COVER_LIMIT_MS = 3000;
     private final Handler coverHandler = new Handler(Looper.getMainLooper());
     private View cover;
+    private long coverSince;
 
     private void coverStart() {
         if (mLayout == null) return; // SDL shows its own error
+        coverSince = SystemClock.uptimeMillis();
         cover = new View(this);
         cover.setBackgroundColor(Color.BLACK);
         mLayout.addView(cover, new ViewGroup.LayoutParams(
@@ -110,6 +113,8 @@ public class PumpkinActivity extends SDLActivity {
     @Override
     protected boolean onUnhandledMessage(int command, Object param) {
         if (command != FIRST_FRAME) return false;
+        // logged also when the limit was first: it shows how long a start takes
+        Log.i(TAG, "first app frame after " + (SystemClock.uptimeMillis() - coverSince) + " ms");
         coverHandler.postDelayed(() -> coverEnd("after the first frame"), COVER_SETTLE_MS);
         return true;
     }
