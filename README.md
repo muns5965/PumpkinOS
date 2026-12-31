@@ -2,7 +2,7 @@
 
 팜 ROM 없이 팜 OS 앱(PRC)을 안드로이드에서 실행하는 앱입니다. CJKOS 없이 안드로이드 키보드로 한글을 입력합니다.
 
-PumpkinOS를 다시 구현한 [migueletto/PumpkinOS](https://github.com/migueletto/PumpkinOS)와 그 안드로이드판 [zenibako/PumpkinOS](https://github.com/zenibako/PumpkinOS)를 바탕으로 합니다. 원본 설명은 [docs/README_original.md](docs/README_original.md)에 그대로 옮겼습니다.
+팜 OS를 다시 구현한 [migueletto/PumpkinOS](https://github.com/migueletto/PumpkinOS)와 그 안드로이드판 [zenibako/PumpkinOS](https://github.com/zenibako/PumpkinOS)를 바탕으로 합니다. 원본 설명은 [docs/README_original.md](docs/README_original.md)에 그대로 옮겼습니다.
 
 개발 중인 시험판입니다. 모든 팜 앱이 동작하지는 않습니다.
 
