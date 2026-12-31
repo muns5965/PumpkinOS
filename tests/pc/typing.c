@@ -1,6 +1,7 @@
 // Preloaded into the desktop build: feeds SDL events from a script, in the
 // form SDL's Android keyboard sends them. PUMPKIN_TYPING is the script:
 //   wait MS | text UTF8 | bs N | key left|right|enter | tap X Y
+//   | drag X Y X2 Y2 (down at X,Y, up at X2,Y2)
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
@@ -32,7 +33,7 @@ static void step(void) {
   static int (*sendText)(const char *);
   char line[8192], *arg;
   SDL_Event e;
-  int i, x, y;
+  int i, x, y, x2, y2;
 
   if (!f) {
     if (!getenv("PUMPKIN_TYPING") || !(f = fopen(getenv("PUMPKIN_TYPING"), "r"))) return;
@@ -63,6 +64,15 @@ static void step(void) {
     for (i = atoi(arg); i > 0; i--) key(SDLK_BACKSPACE);
   } else if (!strncmp(line, "key", 3)) {
     key(!strcmp(arg, "left") ? SDLK_LEFT : !strcmp(arg, "right") ? SDLK_RIGHT : SDLK_RETURN);
+  } else if (sscanf(line, "drag %d %d %d %d", &x, &y, &x2, &y2) == 4) {
+    for (i = 0; i < 4; i++) {
+      memset(&e, 0, sizeof(e));
+      e.type = i == 1 ? SDL_MOUSEBUTTONDOWN : i == 3 ? SDL_MOUSEBUTTONUP : SDL_MOUSEMOTION;
+      if (i == 0 || i == 2) { e.motion.x = i ? x2 : x; e.motion.y = i ? y2 : y; e.motion.state = i ? 1 : 0; }
+      else { e.button.button = 1; e.button.x = i == 3 ? x2 : x; e.button.y = i == 3 ? y2 : y; e.button.clicks = 1; }
+      SDL_PushEvent(&e);
+    }
+    until = SDL_GetTicks() + 500;
   } else if (sscanf(line, "tap %d %d", &x, &y) == 2) {
     for (i = 0; i < 3; i++) {
       memset(&e, 0, sizeof(e));

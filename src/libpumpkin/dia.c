@@ -28,7 +28,8 @@
 #define ICON_MENU     1
 #define ICON_FIND     2
 #define ICON_KBD      3
-#define ICON_SHIFT    4
+#define ICON_BACK     4
+#define ICON_SHIFT    5
 #define ICON_UP_DOWN 10
 
 #define ICON_HARD1    1
@@ -68,6 +69,7 @@ struct dia_t {
   int graffiti_state;
   int grail_state;
   int trigger, state;
+  int back_armed; // the pen went down on the back arrow
   int dbl;
   uint32_t fg, bg;
   surface_t *surface;
@@ -488,6 +490,8 @@ static void dia_rotate_glyph(int cx, int cy, int r, int ccw) {
   dia_triangle(x, y, r, ccw ? 0 : 1);
 }
 
+static void draw_back(dia_t *dia);
+
 // Draws a Lucide glyph mask (dia_glyphs.h) centered at (cx,cy), blending
 // from the taskbar color to white by coverage: mono mode shows it dark on
 // white with smooth edges. Double density only; returns false otherwise.
@@ -798,6 +802,7 @@ void dia_set_wh(dia_t *dia, int mode, WinHandle wh, RectangleType *bounds) {
       WinSetDrawWindow(old);
       WinSetCoordinateSystem(prev);
       dia_draw_dock(dia);
+      draw_back(dia);
       prev = WinSetCoordinateSystem(dia->dbl ? kCoordinatesDouble : kCoordinatesStandard);
     }
   }
@@ -853,6 +858,31 @@ static void draw_symbol(dia_t *dia, int cond, int s, int i) {
   raw = dia_buffer(dia, x, y, fw, fh);
   dia->wp->update_texture_rect(dia->w, dia->graffiti, raw, x, y, fw, fh);
   dia->wp->draw_texture_rect(dia->w, dia->graffiti, x, y, fw, fh, x, dia->height - dia->graffiti_height + y);
+}
+
+// A left arrow next to the keyboard button, 2 pixel lines like its neighbours.
+// Drawn into the input area's window before it is first shown.
+static void draw_back(dia_t *dia) {
+  RGBColorType fg, bg;
+  UInt16 prev;
+  int cx, cy, s, k;
+
+  prev = WinSetCoordinateSystem(dia->dbl ? kCoordinatesDouble : kCoordinatesStandard);
+  WinHandle old = WinSetDrawWindow(dia->wh);
+  WinPushDrawState();
+  dia_color(&fg, &bg);
+  WinSetForeColorRGB(&fg, NULL);
+  cx = ICON_BACK * dia->icon_width + dia->icon_width / 2;
+  cy = dia->alpha_height + (dia->taskbar_height - dia->button_height) / 2;
+  s = dia->dbl ? 8 : 4;
+  for (k = 0; k < (dia->dbl ? 2 : 1); k++) {
+    WinPaintLine(cx - s, cy + k, cx + s, cy + k);
+    WinPaintLine(cx - s + k, cy, cx - s / 4 + k, cy - (3 * s) / 4);
+    WinPaintLine(cx - s + k, cy + 1, cx - s / 4 + k, cy + 1 + (3 * s) / 4);
+  }
+  WinPopDrawState();
+  WinSetDrawWindow(old);
+  WinSetCoordinateSystem(prev);
 }
 
 static void draw_graffiti_state(dia_t *dia) {
@@ -1045,7 +1075,11 @@ int dia_finish(dia_t *dia) {
 
 int dia_clicked(dia_t *dia, int current_task, int x, int y, int down) {
   uint32_t aux;
-  int i, c, glyph, r = -1;
+  int i, c, glyph, back, r = -1;
+
+  // the back arrow acts when the pen goes down and up on it, once
+  back = dia->back_armed;
+  dia->back_armed = 0;
 
   if (!down && dia->pressed != -1) {
     // the pen was lifted: the pressed button is drawn normal again
@@ -1148,6 +1182,12 @@ int dia_clicked(dia_t *dia, int current_task, int x, int y, int down) {
         case ICON_UP_DOWN:
           dia_press(dia, PRESS_TOOLBAR + i);
           break;
+        case ICON_BACK:
+          if (y < dia->height - dia->button_height) {
+            dia_press(dia, PRESS_TOOLBAR + i);
+            dia->back_armed = 1;
+          }
+          break;
       }
     }
 
@@ -1179,6 +1219,11 @@ int dia_clicked(dia_t *dia, int current_task, int x, int y, int down) {
         case ICON_MENU:
           if (current_task >= 0) {
             pumpkin_forward_msg(current_task, MSG_KEYDOWN, WINDOW_KEY_F5, 0, 0);
+          }
+          break;
+        case ICON_BACK:
+          if (back && y < dia->height - dia->button_height && current_task >= 0) {
+            pumpkin_forward_msg(current_task, MSG_KEYDOWN, WINDOW_KEY_BACK, 0, 0);
           }
           break;
         case ICON_FIND:

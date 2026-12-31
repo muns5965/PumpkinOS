@@ -56,6 +56,9 @@ tests = {
     # seen it go down (nothing a finger does) does not open the menu
     "font_change": (K().set("한글한글").do("wait 500").do("tap 50 10").do("wait 700").do("tap 190 12").do("wait 700").do("tap 190 34")
         .do("wait 900").do("tap 189 247").do("wait 400").do("tap 50 293").do("wait 900").tap(32, 38).steps("a", "a나"), "한글a나한글"),
+    # the back arrow of the input area: the app gets a virtual key, which types
+    # and deletes nothing
+    "back_arrow": (K().set("한글").do("wait 300").do("tap 130 465").do("wait 300").steps("한글a"), "한글a"),
     "enter": (K().steps("한글\n", "한글\nab"), "한글\nab"),
     "replace_word": (K().steps("guest hangul", "guest 한글"), "guest 한글"),
 }

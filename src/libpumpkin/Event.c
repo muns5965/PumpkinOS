@@ -249,6 +249,10 @@ static void adjustCoords(Coord *x, Coord *y) {
    }
 }
 
+// The virtual character apps get from the back arrow of the input area. Palm OS
+// has none; this code is in no range of Chars.h.
+#define vchrPumpkinBack 0x1B00
+
 static int sendKeyDown(UInt16 eType, UInt16 chr, UInt16 keyCode, UInt16 modifiers) {
   EventType event;
 
@@ -366,6 +370,10 @@ static int fillKeyEvent(Boolean down, int key, int mods, EventType *event) {
       break;
     case WINDOW_KEY_PGDOWN:
       event->data.keyDown.chr = vchrNativePgDown;
+      event->data.keyDown.modifiers |= commandKeyMask;
+      break;
+    case WINDOW_KEY_BACK:
+      event->data.keyDown.chr = vchrPumpkinBack;
       event->data.keyDown.modifiers |= commandKeyMask;
       break;
     case WINDOW_KEY_CUSTOM:
