@@ -16,6 +16,9 @@ extern "C" {
 #define WINDOW_BUTTONUP    7
 #define WINDOW_WHEEL       8
 #define WINDOW_EXPOSE      9
+
+// a notice for the window, not for the user: the first app frame is shown
+#define WINDOW_FIRST_FRAME "@first-frame"
 #define WINDOW_CUSTOM      0xFF
 
 #define WINDOW_MOD_SHIFT      0x01

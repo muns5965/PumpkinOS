@@ -46,6 +46,8 @@ adb logcat -d | grep -E "saving system preferences|PumpkinOS: closing" | tail -2
 adb logcat -d | grep -q "saving system preferences" && echo "PASS: preferences saved" || { echo "FAIL: preferences not saved"; RC=1; }
 adb shell am start -W -n $P/.PumpkinActivity >/dev/null; sleep 12; alive "starts again after closing"
 adb logcat -d > shots/logcat.txt
+grep "start cover removed" shots/logcat.txt | tail -2
+grep -q "start cover removed after the first frame" shots/logcat.txt && echo "PASS: start cover removed after the first frame" || { echo "FAIL: start cover not removed by the first frame"; RC=1; }
 as "ls files/pumpkin files/pumpkin/vfs/app_storage"
 # lines of our own processes only: the emulator's Google apps crash by themselves
 for pid in $PIDS; do awk -v p=$pid '$3==p' shots/logcat.txt; done > shots/app.log

@@ -1583,6 +1583,11 @@ static int libsdl_window_shader(window_t *_window, int i, char *vertex, int vlen
 
 static void libsdl_window_notice(window_t *_window, char *msg) {
 #if defined(ANDROID)
+  if (sys_strcmp(msg, WINDOW_FIRST_FRAME) == 0) {
+    // the first app frame is shown: PumpkinActivity takes its cover away
+    SDL_AndroidSendMessage(0x8000, 0);
+    return;
+  }
   SDL_AndroidShowToast(msg, 1, -1, 0, 0);
 #endif
 }

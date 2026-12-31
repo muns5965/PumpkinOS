@@ -7,13 +7,18 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.res.AssetManager;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Toast;
 
 import java.io.File;
@@ -72,9 +77,41 @@ public class PumpkinActivity extends SDLActivity {
             setIntent(new Intent(Intent.ACTION_MAIN));
         }
         super.onCreate(savedInstanceState);
+        coverStart();
         extras.watchKeyboard();
         // sticky: the current state is delivered right away, then each change
         sendBattery(registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
+    }
+
+    // The first frames after a start can show garbage around the Palm screen
+    // on some phones, so a black view hides the surface until PumpkinOS says
+    // the first app frame is shown. The time limit is in case it never does.
+    private static final int FIRST_FRAME = 0x8000; // SDL's COMMAND_USER
+    private static final long COVER_SETTLE_MS = 300, COVER_LIMIT_MS = 3000;
+    private final Handler coverHandler = new Handler(Looper.getMainLooper());
+    private View cover;
+
+    private void coverStart() {
+        if (mLayout == null) return; // SDL shows its own error
+        cover = new View(this);
+        cover.setBackgroundColor(Color.BLACK);
+        mLayout.addView(cover, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        coverHandler.postDelayed(() -> coverEnd("by the time limit"), COVER_LIMIT_MS);
+    }
+
+    private void coverEnd(String why) {
+        if (cover == null) return;
+        ((ViewGroup) cover.getParent()).removeView(cover);
+        cover = null;
+        Log.i(TAG, "start cover removed " + why);
+    }
+
+    @Override
+    protected boolean onUnhandledMessage(int command, Object param) {
+        if (command != FIRST_FRAME) return false;
+        coverHandler.postDelayed(() -> coverEnd("after the first frame"), COVER_SETTLE_MS);
+        return true;
     }
 
     // "Open with" or Share while PumpkinOS is running: the file goes through

@@ -4260,6 +4260,8 @@ void pumpkin_hold_frames(int hold) {
 }
 
 static void pumpkin_update_single_app(void) {
+  // whether the app has drawn anything, and the host was told it is on screen
+  static int app_drawn = 0, frame_told = 0;
   int x, y, w, h;
   uint64_t now;
 
@@ -4274,7 +4276,7 @@ static void pumpkin_update_single_app(void) {
       // whole screen. Only make a frame when something changed: redrawing
       // and presenting 20 times a second when idle kept the CPU and the
       // E Ink panel busy and slowed down the app's own drawing.
-      if (draw_task(0, &x, &y, &w, &h)) pumpkin_module.render = 1;
+      if (draw_task(0, &x, &y, &w, &h)) pumpkin_module.render = app_drawn = 1;
       if (pumpkin_module.dia && dia_update(pumpkin_module.dia)) pumpkin_module.render = 1;
       // and once a second anyway, in case the host lost the frame
       if ((now - pumpkin_module.lastFrame) > 1000000) pumpkin_module.render = 1;
@@ -4290,7 +4292,7 @@ static void pumpkin_update_single_app(void) {
     } else {
       if (draw_task(0, &x, &y, &w, &h)) {
         wman_update(pumpkin_module.wm, 0, x, y, w, h);
-        pumpkin_module.render = 1;
+        pumpkin_module.render = app_drawn = 1;
         pumpkin_module.dirtySince = 0;
       }
       if (pumpkin_module.dia && dia_update(pumpkin_module.dia)) {
@@ -4305,6 +4307,11 @@ static void pumpkin_update_single_app(void) {
         pumpkin_module.wp->render(pumpkin_module.w);
       }
       pumpkin_module.render = 0;
+      if (app_drawn && !frame_told && pumpkin_module.wp->notice) {
+        // Android keeps its screen covered until this; see liblsdl2.c
+        frame_told = 1;
+        pumpkin_module.wp->notice(pumpkin_module.w, WINDOW_FIRST_FRAME);
+      }
     }
     pumpkin_module.lastUpdate = now;
   }
