@@ -10,11 +10,12 @@
 // "Formats", "Korea". ASCII keeps the Palm fonts.
 //
 // The fonts are Neo Dunggeunmo and, for galmuri12Font, MGalmuri12, converted
-// by gen_hangul.py. The large fonts use Pumpkin Hangul 20, made from
-// MGalmuri15, for the 2350 syllables of KS X 1001 (gen_hangul20.py), and Neo
-// Dunggeunmo for everything else. The licences are
-// licenses/NeoDunggeunmo-OFL.txt, licenses/MGalmuri-OFL.txt and
-// licenses/PumpkinHangul20-OFL.txt.
+// by gen_hangul.py. For the 2350 syllables of KS X 1001, largeFont uses
+// Pumpkin Hangul 24, made from Neo Dunggeunmo (gen_hangul24.py), and
+// largeBoldFont uses Pumpkin Hangul 20, made from MGalmuri15
+// (gen_hangul20.py). Everything else in them is Neo Dunggeunmo. The licences
+// are licenses/NeoDunggeunmo-OFL.txt, licenses/MGalmuri-OFL.txt,
+// licenses/PumpkinHangul20-OFL.txt and licenses/PumpkinHangul24-OFL.txt.
 
 // This is part of libpumpkin and not a language module in a PRC, so that
 // nothing has to be installed or loaded for it. The tables, see gen_hangul.py:
@@ -31,6 +32,9 @@ __asm__(
   ".globl korean_hangul20\n"
   ".hidden korean_hangul20\n"
   "korean_hangul20: .incbin \"" KOREAN_DIR "/hangul20.dat\"\n"
+  ".globl korean_hangul24\n"
+  ".hidden korean_hangul24\n"
+  "korean_hangul24: .incbin \"" KOREAN_DIR "/hangul24.dat\"\n"
   ".globl korean_unicode\n"
   ".hidden korean_unicode\n"
   "korean_unicode: .incbin \"" KOREAN_DIR "/unicode.dat\"\n"
@@ -42,6 +46,7 @@ __asm__(
 extern const UInt8 korean_hangul16[];
 extern const UInt8 korean_hangul12[];
 extern const UInt8 korean_hangul20[];
+extern const UInt8 korean_hangul24[];
 extern const UInt8 korean_unicode[];
 extern const UInt8 korean_unicode_end[];
 
@@ -55,8 +60,8 @@ extern const UInt8 korean_unicode_end[];
 #define GLYPH_SIZE   16
 #define NOT_IN_FONT  0xFFFF
 
-// Pumpkin Hangul 20
-#define LARGE_SIZE   20
+// Pumpkin Hangul 20 and 24: the side of a syllable in double density pixels,
+// three bytes a row
 #define LARGE_FIRST_LEAD   0xB0
 #define LARGE_LAST_LEAD    0xC8
 #define LARGE_FIRST_TRAIL  0xA1
@@ -111,10 +116,12 @@ static UInt16 glyphRow(korean_t *korean, int set, UInt16 glyph, int row) {
   return (p[0] << 8) | p[1];
 }
 
-// The 20 pixel syllable, or NULL if that font does not have the character
-static const UInt8 *largeGlyph(UInt8 lead, UInt8 trail) {
+// The 20 or 24 pixel syllable, or NULL if that font does not have the character
+static const UInt8 *largeGlyph(int size, UInt8 lead, UInt8 trail) {
+  const UInt8 *glyphs = size == 24 ? korean_hangul24 : korean_hangul20;
+
   if (lead < LARGE_FIRST_LEAD || lead > LARGE_LAST_LEAD || trail < LARGE_FIRST_TRAIL || trail > LAST_TRAIL) return NULL;
-  return &korean_hangul20[((lead - LARGE_FIRST_LEAD) * (LAST_TRAIL - LARGE_FIRST_TRAIL + 1) + trail - LARGE_FIRST_TRAIL) * LARGE_SIZE * 3];
+  return &glyphs[((lead - LARGE_FIRST_LEAD) * (LAST_TRAIL - LARGE_FIRST_TRAIL + 1) + trail - LARGE_FIRST_TRAIL) * size * 3];
 }
 
 // A syllable uses the rows 0 to 13. For the 6x10 font: 14 rows to 10 and 16
@@ -148,7 +155,8 @@ static void destroyFont(FontTypeV2 *f) {
 // The characters with one lead byte as a Palm font whose codes are the trail
 // bytes: a low density bitmap (8x8 characters) and a double density one
 // (16x16), as high as the Palm font of the same style and on its baseline. In
-// the large fonts the characters are 10x10 and 20x20.
+// largeBoldFont the characters are 10x10 and 20x20, in largeFont 12x12 and
+// 24x24.
 static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
   FontTypeV2 *f;
   UInt8 *low, *dbl;
@@ -160,6 +168,7 @@ static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
   UInt32 wide;
   Boolean isLarge = style == 2 || style == 3; // largeFont, largeBoldFont
   Boolean bold = style == 1 || style == 3;
+  int size = style == 2 ? 24 : 20; // of a syllable in a large font
   FontPtr current = FntGetFontPtr();
   Err err;
 
@@ -188,7 +197,7 @@ static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
     lowTop = ascent - 6;
     width = 6;
   } else if (isLarge) {
-    width = cell = LARGE_SIZE / 2;
+    width = cell = size / 2;
   }
 
   if ((f = sys_calloc(1, sizeof(FontTypeV2))) == NULL) return NULL;
@@ -238,15 +247,15 @@ static FontTypeV2 *createFont(korean_t *korean, int style, UInt8 lead) {
     glyph = glyphIndex(korean, set, lead, FIRST_TRAIL + i);
     if (glyph == 0) continue;
 
-    if (isLarge && (large = largeGlyph(lead, FIRST_TRAIL + i)) != NULL) {
-      // rows 0 to 18, the last one row below the baseline. The strokes are
-      // already two pixels wide, so there is no other bold
-      for (row = 0; row < LARGE_SIZE; row++) {
-        y = ascent * 2 - 18 + row;
+    if (isLarge && (large = largeGlyph(size, lead, FIRST_TRAIL + i)) != NULL) {
+      // the ink ends one row below the baseline. The strokes are already two
+      // pixels wide, so there is no other bold
+      for (row = 0; row < size; row++) {
+        y = ascent * 2 - (size == 24 ? 21 : 18) + row;
         if (y < 0 || y >= height * 2) continue;
         wide = ((UInt32)large[row * 3] << 16) | (large[row * 3 + 1] << 8) | large[row * 3 + 2];
-        for (col = 0; col < LARGE_SIZE; col++) {
-          x = i * LARGE_SIZE + col;
+        for (col = 0; col < size; col++) {
+          x = i * size + col;
           if (wide & (0x800000 >> col)) dbl[y * pitch[1] + x / 8] |= 0x80 >> (x & 7);
         }
       }

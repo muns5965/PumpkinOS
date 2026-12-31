@@ -55,7 +55,11 @@ tests = {
     # The wait lets the text be drawn first: a tap released before the app has
     # seen it go down (nothing a finger does) does not open the menu
     "font_change": (K().set("한글한글").do("wait 500").do("tap 50 10").do("wait 700").do("tap 190 12").do("wait 700").do("tap 190 34")
-        .do("wait 900").do("tap 189 247").do("wait 400").do("tap 50 293").do("wait 900").tap(32, 38).steps("a", "a나"), "한글a나한글"),
+        .do("wait 900").do("tap 198 247").do("wait 400").do("tap 50 293").do("wait 900").tap(32, 38).steps("a", "a나"), "한글a나한글"),
+    # the large font that is not bold has syllables 12 wide: a tap after the
+    # second one puts the cursor between the second and the third
+    "large_cursor": (K().set("한글한글").do("wait 500").do("tap 50 10").do("wait 700").do("tap 190 12").do("wait 700").do("tap 190 34")
+        .do("wait 900").do("tap 138 247").do("wait 400").do("tap 50 293").do("wait 900").tap(54, 42).steps("a", "a나"), "한글a나한글"),
     # the back arrow of the input area: the app gets a virtual key, which types
     # and deletes nothing
     "back_arrow": (K().set("한글").do("wait 300").do("tap 130 465").do("wait 300").steps("한글a"), "한글a"),
@@ -74,7 +78,7 @@ def run(name, kb, want, lang="ko_KR.UTF-8"):
     env = dict(os.environ, PALM_LANG=lang, FROM_LAUNCHER="1", TYPING=script)
     prc = os.path.join(out, f"typing_{name}.prc")
     shutil.copy(os.path.join(here, "../../vfs/app_install/MemoPad.prc"), prc)
-    p = subprocess.run([os.path.join(here, "run_prc.sh"), prc, "24" if name in ("font_change", "paste") else "17"], env=env, capture_output=True, text=True)
+    p = subprocess.run([os.path.join(here, "run_prc.sh"), prc, "24" if name in ("font_change", "large_cursor", "paste") else "17"], env=env, capture_output=True, text=True)
     d = p.stdout.split("run directory: ")[1].split("\n")[0]
     os.remove(prc)
     recs = []

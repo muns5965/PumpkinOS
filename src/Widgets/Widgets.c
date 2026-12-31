@@ -3,7 +3,7 @@
 #include "resource.h"
 #include "debug.h"
 
-static const UInt16 fonts[] = { 11903, 11904, 11905, 11908, 11909, 11910, 11911, 0 };
+static const UInt16 fonts[] = { 11903, 11904, 11912, 11905, 11908, 11909, 11910, 11911, 0 };
 
 typedef struct {
   UInt16 font;

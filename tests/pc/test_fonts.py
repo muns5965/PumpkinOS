@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Changes the font of an open memo with Options > Font to each of the seven
+"""Changes the font of an open memo with Options > Font to each of the eight
 fonts and checks that the text and the lines are still drawn.
 
     test_fonts.py [name ...]
@@ -10,12 +10,12 @@ from PIL import Image
 here = os.path.dirname(os.path.abspath(__file__))
 out = os.path.join(here, "out")
 os.makedirs(out, exist_ok=True)
-FONT = {n: 97 + round(i * 30.5) for i, n in enumerate(("std", "bold", "largebold", "galmuri12", "mono8x14", "mono16x16", "mono8x16"))}
+FONT = {n: 78 + i * 30 for i, n in enumerate(("std", "bold", "large", "largebold", "galmuri12", "mono8x14", "mono16x16", "mono8x16"))}
 SHORT = "A한B글C\\n가나다라마바사아자차카타파하\\n홍익인간"
 LONG = "\\n".join(f"{i} 한글 memo" for i in range(1, 21))
 # rows of ruled lines and dark pixels: another font, or Korean drawn as Latin
 # letters, gives other numbers
-WANT = {"std": (22, 1516), "bold": (22, 2151), "largebold": (16, 2967), "galmuri12": (34, 816), "mono8x14": (34, 1407),
+WANT = {"std": (22, 1516), "bold": (22, 2151), "large": (16, 2353), "largebold": (16, 2967), "galmuri12": (34, 816), "mono8x14": (34, 1407),
         "mono16x16": (30, 1586), "mono8x16": (30, 1463), "long_end": (34, 3775)}
 def choose(font, first):  # the menu bar opens with the menu that was used last
     return ["tap 50 10", "wait 700"] + (["tap 190 12", "wait 700"] if first else []) + ["tap 190 34", "wait 900", f"tap {FONT[font]} 247", "wait 400", "tap 50 293", "wait 900"]
