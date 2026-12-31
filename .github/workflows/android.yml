@@ -24,7 +24,8 @@ jobs:
       - run: make -C src MBEDTLS="$RUNNER_TEMP/mbedtls"
       - run: tests/pc/build_test_prc.sh
       - run: |
-          for a in Test68K TestHangul; do PALM_LANG=ko_KR.UTF-8 tests/pc/run_prc.sh tests/pc/out/$a.prc 8; done
+          for a in Test68K TestHangul TestImage; do PALM_LANG=ko_KR.UTF-8 tests/pc/run_prc.sh tests/pc/out/$a.prc 8; done
+          tests/pc/check_image.py tests/pc/out/TestImage.png
       - run: make -C src/MemoPad && tests/pc/test_typing.py && tests/pc/test_fonts.py
       - name: Sony HR check (known gap, does not fail the build)
         run: tests/pc/run_prc.sh tests/pc/out/TestSonyHR.prc 8 || true

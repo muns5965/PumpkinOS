@@ -394,6 +394,8 @@ Err SysLibFind(const Char *nameP, UInt16 *refNumP) {
     *refNumP = PhotoLibRefNum;
   } else if (nameP && !StrCompare(nameP, "SslLib")) {
     *refNumP = SslLibRefNum;
+  } else if (nameP && !StrCompare(nameP, "ImgLib")) {
+    *refNumP = ImgLibRefNum;
   } else {
     *refNumP = 0;
   }

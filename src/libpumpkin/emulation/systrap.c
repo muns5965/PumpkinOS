@@ -25,6 +25,7 @@
 #include "launch_serde.h"
 #include "emu_launch_serde.h"
 #include "ssllibtrap.h"
+#include "imglib.h"
 #include "debug.h"
 
 #include "sc_prot.h"
@@ -48,6 +49,9 @@ static void palmos_libtrap(uint16_t refNum, uint16_t trap) {
       break;
     case SslLibRefNum:
       palmos_ssllibtrap(trap);
+      break;
+    case ImgLibRefNum:
+      palmos_imglibtrap(trap);
       break;
     case GPDLibRefNum:
       palmos_gpdlibtrap(trap);

@@ -38,6 +38,11 @@ run() {
 run TestHangul
 adb shell am force-stop $P
 run Test68K
+adb shell am force-stop $P
+run TestImage
+python3 tests/pc/check_image.py shots/TestImage.png android || RC=1
+adb shell am force-stop $P
+run Test68K
 # Back twice closes the app after saving, once does not; then it starts again
 adb shell input keyevent 4; sleep 4; alive "still running after one Back"
 adb shell "input keyevent 4; input keyevent 4"; sleep 7

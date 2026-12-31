@@ -35,5 +35,6 @@
 #define PhotoLibRefNum (BASE_SYSLIBS+12)
 
 #define SslLibRefNum (BASE_SYSLIBS+13)
+#define ImgLibRefNum (BASE_SYSLIBS+14)
 
 #endif
