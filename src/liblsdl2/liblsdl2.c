@@ -53,6 +53,9 @@ typedef struct {
   char driver[MAX_DRIVER];
   SDL_Window *window;
   SDL_Renderer *renderer;
+#if defined(ANDROID)
+  int cleared;  // the back buffer of the frame being composed is cleared
+#endif
   SDL_Texture *background;
   libsdl_keymap_t keymap[0x1000];
   int64_t shift_up;
@@ -535,6 +538,8 @@ static int libsdl_event2(libsdl_window_t *window, int wait, int *arg1, int *arg2
           case SDL_WINDOWEVENT_SHOWN:
           case SDL_WINDOWEVENT_RESTORED:
           case SDL_WINDOWEVENT_FOCUS_GAINED:
+          case SDL_WINDOWEVENT_SIZE_CHANGED:
+            window->cleared = 0;
             r = WINDOW_EXPOSE;
             break;
 #endif
@@ -545,6 +550,7 @@ static int libsdl_event2(libsdl_window_t *window, int wait, int *arg1, int *arg2
 #if defined(ANDROID)
       case SDL_APP_DIDENTERFOREGROUND:
       case SDL_RENDER_TARGETS_RESET:
+        window->cleared = 0;
         r = WINDOW_EXPOSE;
         break;
 #endif
@@ -1041,6 +1047,21 @@ static void presentBackBuffer(libsdl_window_t *window, texture_t *t, GLuint prog
 }
 #endif
 
+#if defined(ANDROID)
+// A back buffer holds an older frame or garbage, and frames draw the Palm
+// screen only, so it is cleared before the first drawing of each frame. Doing
+// it then, not right after the previous frame was shown, also covers a buffer
+// which was replaced in between, as when the system bars go away at start.
+static void frame_begin(libsdl_window_t *window) {
+  if (!window->cleared) {
+    SDL_RenderClear(window->renderer);
+    window->cleared = 1;
+  }
+}
+#else
+#define frame_begin(window)
+#endif
+
 static int libsdl_window_render(window_t *_window) {
   libsdl_window_t *window = (libsdl_window_t *)_window;
   int r = -1;
@@ -1051,12 +1072,11 @@ static int libsdl_window_render(window_t *_window) {
       presentBackBuffer(window, window->texture, window->programId[0]);
     } else {
 #endif
-      SDL_RenderPresent(window->renderer);
 #if defined(ANDROID)
-      // The next back buffer holds an older frame or garbage. Frames redraw
-      // the Palm screen only, so without this the strips around it flicker.
-      SDL_RenderClear(window->renderer);
+      frame_begin(window);  // a frame with nothing drawn is black
+      window->cleared = 0;
 #endif
+      SDL_RenderPresent(window->renderer);
 #ifdef SDL_OPENGL
     }
 #endif
@@ -1097,6 +1117,9 @@ static int libsdl_window_erase(window_t *_window, uint32_t bg) {
 
   if (window) {
     SDL_RenderClear(window->renderer);
+#if defined(ANDROID)
+    window->cleared = 1;
+#endif
 
     if (window->background) {
       SDL_RenderCopy(window->renderer, window->background, NULL, NULL);
@@ -1232,6 +1255,7 @@ static int libsdl_window_draw_texture_rect(window_t *_window, texture_t *texture
     dst.h = h * window->yfactor;
 
     //r = SDL_RenderCopyEx(window->renderer, texture->t, &src, &dst, 0, NULL, SDL_FLIP_NONE);
+    frame_begin(window);
     r = render_copy(window, texture->t, &src, &dst);
 
     if (r != 0)  {
@@ -1257,6 +1281,7 @@ static int libsdl_window_draw_texture(window_t *_window, texture_t *texture, int
     dst.h = texture->height * window->yfactor;
 
     //r = SDL_RenderCopyEx(window->renderer, texture->t, NULL, &dst, 90, &center, SDL_FLIP_NONE);
+    frame_begin(window);
     r = render_copy(window, texture->t, NULL, &dst);
 
     if (r != 0)  {
