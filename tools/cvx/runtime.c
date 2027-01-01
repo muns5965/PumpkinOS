@@ -98,6 +98,7 @@ typedef struct {
   u16 count, selected, head, tail;
   u16 down;                     /* component index + 1 under the pen */
   u8 *window;                   /* 4 bit drawing buffer, 0 for the screen */
+  u16 fill;                     /* SetPatternFill: rectangles are filled */
   u16 window_w, window_h;
   u8 stopped, loaded;
   struct { u16 type, object, data; } queue[QUEUE];
@@ -185,6 +186,11 @@ static void draw_all(Ctx *c) {
   erase(0, 0, 160, 160);
   for (i = 0; i < c->count; i++) draw(c, i);
   box_lines(c);
+}
+
+static void *resource(u32 type, u16 id) {
+  void *h = DmGet1Resource(type, id);
+  return h ? MemHandleLock(h) : 0;
 }
 
 static void load_form(Ctx *c) {
@@ -587,6 +593,16 @@ static u16 format(char *out, u32 size, const char *f, const u32 *a) {
   return (u16)(p - out);
 }
 
+/* A horizontal or vertical line with only every second point. */
+static void dotted(u16 grey, s16 x, s16 y, s16 n, int down) {
+  s16 i;
+  for (i = 0; i < n && i < 320; i += 2) {
+    s16 px = down ? x : x + i, py = down ? y + i : y;
+    if (grey) WinDrawLine(px, py, px, py);
+    else WinEraseLine(px, py, px, py);
+  }
+}
+
 static void box(u16 grey, s16 x, s16 y, s16 w, s16 h) {
   Rect r = { x, y, w, h };
   if (grey) WinDrawRectangle(&r, 0);
@@ -728,6 +744,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0450: plain = 0x0406; break; /* DrawDot */
     case 0x0451: plain = 0x0428; break; /* DrawLine */
     case 0x0452: plain = 0x0407; break; /* DrawHorz */
+    case 0x0453: plain = 0x0408; break; /* DrawVert */
     case 0x0454: plain = 0x040c; break; /* ClearRec */
     case 0x0455: plain = 0x0414; break; /* DrawRec */
     case 0x0456: plain = 0x0415; break; /* DrawCircle */
@@ -745,13 +762,17 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       case 0x040c: /* ClearRec */
         window_fill(c, (u16)a[0] ? 15 : 0, (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
         return 0;
+      case 0x0414: /* DrawRec: only a filled one */
+        if (c->fill) window_fill(c, (u16)a[0] ? 15 : 0, (s16)a[1], (s16)a[2],
+                                 (s16)a[3] - (s16)a[1] + 1, (s16)a[4] - (s16)a[2] + 1);
+        return 0;
       case 0x0409: /* PutRec */
         window_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0);
         return 0;
       case 0x0448: /* PutImage */
         window_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] == 2);
         return 0;
-      case 0x0406: case 0x0407: case 0x0414: case 0x0415: case 0x0416:
+      case 0x0406: case 0x0407: case 0x0408: case 0x0415: case 0x0416:
       case 0x0428: case 0x063c: /* lines, shapes and text: not in a buffer yet */
         return 0;
     }
@@ -780,7 +801,12 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x030e: /* FormGo */
       post(c, FORMLOADEVENT, (u16)a[0], 0);
       return 1;
-    case 0x030f: /* FormNew */
+    case 0x030f: /* FormNew(id) */
+      {
+        const u8 *f = resource(0x43565866UL /* CVXf */, (u16)a[0]);
+        if (f) c->form = f;     /* an unknown id keeps the present one */
+      }
+      c->down = 0;
       load_form(c);
       return 1;
     case 0x0310: /* FormSetEventHandler */
@@ -867,12 +893,26 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1], (s16)a[2]);
       return 0;
     case 0x0407: /* DrawHorz(grey, x, y, width, dots, style) */
-      if ((u16)a[3]) line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1] + (s16)a[3] - 1, (s16)a[2]);
+      if (!(u16)a[3]) return 0;
+      if ((u16)a[4]) dotted((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], 0);
+      else line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1] + (s16)a[3] - 1, (s16)a[2]);
+      return 0;
+    case 0x0408: /* DrawVert(grey, x, y, height, dots, style) */
+      if (!(u16)a[3]) return 0;
+      if ((u16)a[4]) dotted((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], 1);
+      else line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1], (s16)a[2] + (s16)a[3] - 1);
       return 0;
     case 0x0428: /* DrawLine(grey, x1, y1, x2, y2, dots, style) */
       line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
       return 0;
+    case 0x0425: /* SetPatternFill(on, back grey, border, space): plain fill only */
+      c->fill = (u16)a[0];
+      return 0;
     case 0x0414: /* DrawRec(grey, x1, y1, x2, y2, dots, style) */
+      if (c->fill) {
+        box((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3] - (s16)a[1] + 1, (s16)a[4] - (s16)a[2] + 1);
+        return 0;
+      }
       line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[2]);
       line((u16)a[0], (s16)a[1], (s16)a[4], (s16)a[3], (s16)a[4]);
       line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1], (s16)a[4]);
@@ -933,11 +973,6 @@ static void patch_calls(u8 *image, u32 text_size, u32 trampoline) {
     *(u16 *)(s + 6) = sel;
     i += 6;
   }
-}
-
-static void *resource(u32 type, u16 id) {
-  void *h = DmGet1Resource(type, id);
-  return h ? MemHandleLock(h) : 0;
 }
 
 static void run(void) {

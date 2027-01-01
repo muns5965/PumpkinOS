@@ -25,7 +25,7 @@ Twelve applications, desktop build of PumpkinOS only (not tried on a phone).
 |---|---|---|---|---|
 | sudoku | yes | ok | cell and button input | menus |
 | chess | yes | ok | a move and the reply | FMSetFont, 045a |
-| janggi | yes | menu | start shows the board; menu remains drawn over it | SetPatternFill, DrawVert |
+| janggi | yes | menu | start shows the board as on the device; a pawn moves | FMSetFont and menus untried |
 | freecell | yes | ok | new game deals | FMSetFont; card moves untried |
 | sachunsung | yes | ok (greys) | tiles appear; matching untried | InvRec |
 | vexed | yes | ok, bottom buttons clipped | one block move | FMSetFont |
