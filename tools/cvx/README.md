@@ -97,6 +97,13 @@ change and delete, Korean strings, order, categories, errors, what is there
 after it is closed from outside, and that a second id sees none of it. A full
 storage is not tried.
 
+## Kana and posted keys
+
+The Korean fonts have no kana, so the runtime draws CP949 hiragana and katakana
+from PumpkinOS's Japanese font (`kana.h`, made by `mkkana.py`). Keys which a
+program posts itself (KEYBOARDEVENT through EventPut, as the memo pad's kana
+keyboard does) go to the field which has the keys.
+
 ## Saved state and diagnostics
 
 * `GetAppStatusInfo` / `SetAppStatusInfo` keep the two blocks of an application

@@ -1099,7 +1099,8 @@ static int call(CvDb *d, u16 sel, u32 *a) {
           u32 size = a[3];
           if (size < len) len = (u16)size;
           if (len) MemMove((void *)a[5], f + 4, len);
-          if (size > len) ((char *)a[5])[len] = 0;
+          /* added in 32 bits: -mshort would do pointer + len in 16 */
+          if (size > len) *(char *)(a[5] + len) = 0;
         }
       }
       return OK;

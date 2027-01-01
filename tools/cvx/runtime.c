@@ -24,6 +24,7 @@ void EvtGetEvent(void *event, s32 timeout);
 void WinDrawChars(const char *s, s16 len, s16 x, s16 y);
 s16 FntCharHeight(void);
 #include "cvdb.h"
+#include "kana.h"
 
 typedef struct { s16 x, y, w, h; } Rect;
 void WinEraseRectangle(const Rect *r, u16 corner);
@@ -85,6 +86,7 @@ typedef struct { s16 type; u8 penDown, tapCount; s16 x, y; u8 data[16]; } PalmEv
 #define COMPONENTPENUPEVENT 20
 #define POPUPCLOSEEVENT 29
 #define APPSTOPEVENT 42
+#define KEYBOARDEVENT 8
 #define TIMEOUTEVENT 34
 typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 
@@ -132,6 +134,10 @@ typedef struct {
   const char *label;
 } Comp;
 
+/* White text of a dialog's callback: it goes on a dark picture which is a
+ * component, so it is drawn again whenever the components are */
+typedef struct { char text[24]; s16 x, y; u8 small; } Late;
+
 /* what is put aside while a dialog is over a form */
 typedef struct {
   u16 count, selected;
@@ -142,6 +148,7 @@ typedef struct {
   Comp comp[MAXCOMP];
   u16 picture[MAXCOMP];
   u8 *obj[MAXCOMP];
+  Late late;
 } Level;
 
 typedef struct {
@@ -193,6 +200,9 @@ typedef struct {
   struct { u32 due, period; u8 active, periodic; } timer[TIMERS];
   u32 app_id;
   u8 small;                      /* FMSetFont(0): the small font */
+  u8 reverse;                    /* FMSetTextAttribute: white on black */
+  u8 lead;                       /* first byte of a key a program posted */
+  Late late;
   const char *name;
   u16 nmissing, missing[MISSING];
 } Ctx;
@@ -241,6 +251,21 @@ static void symbol(u16 code, s16 x, s16 y, u16 w, s16 h) {
   }
 }
 
+/* Kana of CP949, drawn the same way: place in the table, or -1 */
+static int kana_at(u16 code) {
+  if (code >= 0xaaa1 && code < 0xaaa1 + HIRAGANA) return code - 0xaaa1;
+  if (code >= 0xaba1 && code < 0xaba1 + KATAKANA) return code - 0xaba1 + HIRAGANA;
+  return -1;
+}
+
+static void kana_char(int at, s16 x, s16 y, u16 w, s16 h) {
+  u16 i, k;
+  erase(x, y, w, h);
+  for (i = 0; i < 11 && (s16)i < h; i++)
+    for (k = 0; k < 8; k++)
+      if (kana[at][i] & (0x80 >> k)) WinDrawLine(x + k, y + i, x + k, y + i);
+}
+
 /* WinDrawChars for all the text of a program */
 static void chars(const char *s, s16 len, s16 x, s16 y) {
   s16 i;
@@ -251,7 +276,10 @@ static void chars(const char *s, s16 len, s16 x, s16 y) {
     if (first < 0x81) continue;
     {
       u16 code = (u16)first << 8 | (u8)s[i + 1];
-      if (code == 0xa1e6 || code == 0xa2d0 || code == 0xa2d1)
+      int at = kana_at(code);
+      if (at >= 0)
+        kana_char(at, x + (i ? FntCharsWidth(s, i) : 0), y, FntCharsWidth(s + i, 2), FntCharHeight());
+      else if (code == 0xa1e6 || code == 0xa2d0 || code == 0xa2d1)
         symbol(code, x + (i ? FntCharsWidth(s, i) : 0), y, FntCharsWidth(s + i, 2), FntCharHeight());
     }
     i++;
@@ -294,7 +322,7 @@ static s16 width_in(const Ctx *c, const char *s, s16 len) {
 }
 
 /* the program's own drawing of text, in the font it has chosen */
-static void chars_in(const Ctx *c, const char *s, s16 len, s16 x, s16 y) {
+static void chars_plain(const Ctx *c, const char *s, s16 len, s16 x, s16 y) {
   s16 i;
   if (!c->small) { chars(s, len, x, y); return; }
   for (i = 0; i < len; i++) {
@@ -307,6 +335,18 @@ static void chars_in(const Ctx *c, const char *s, s16 len, s16 x, s16 y) {
       x += 4;
     }
   }
+}
+
+static void chars_in(const Ctx *c, const char *s, s16 len, s16 x, s16 y) {
+  Rect r;
+  if (!c->reverse) { chars_plain(c, s, len, x, y); return; }
+  r.x = x;
+  r.y = c->small ? y + 1 : y;
+  r.w = width_in(c, s, len);
+  r.h = c->small ? 7 : FntCharHeight();
+  WinEraseRectangle(&r, 0);
+  chars_plain(c, s, len, x, y);
+  WinInvertRectangle(&r, 0);
 }
 
 /* As much of a string as fits in a width, with ".." after it when asked for;
@@ -564,7 +604,7 @@ static void draw(Ctx *c, u16 i) {
     erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
   if (put_picture(p, c->picture[i]) ||
       (p->type == BUTTONC && system_arrow(p, c->picture[i]))) {
-    if (i + 1 == c->selected) invert_inside(p);
+    if (i + 1 == c->selected || (p->type == PUSHBUTTONC && o[10])) invert_inside(p);
     return;
   }
   if (p->type == LABELC) {      /* at 20: left, centred or right */
@@ -710,6 +750,16 @@ static void color_areas(Ctx *c);
 static void color_text(Ctx *c, s16 x, s16 y);
 static void select_one(Ctx *c, u16 i);
 
+static void draw_late(Ctx *c) {
+  u8 reverse = c->reverse, small = c->small;
+  if (!c->late.text[0]) return;
+  c->reverse = 1;
+  c->small = c->late.small;
+  chars_in(c, c->late.text, StrLen(c->late.text), c->late.x, c->late.y);
+  c->reverse = reverse;
+  c->small = small;
+}
+
 static void draw_all(Ctx *c) {
   u16 i;
   if (!c->mem) return;
@@ -728,9 +778,11 @@ static void draw_all(Ctx *c) {
   }
   /* the dialog's own callback paints the background: the components go on it */
   c->laying = 1;                /* the background first; names then add to it */
+  c->late.text[0] = 0;
   if (c->dialog && c->drawer) ((void (*)(void))c->drawer)();
   for (i = 0; i < c->count; i++) draw(c, i);
   c->laying = 0;
+  draw_late(c);
   box_lines(c);
   if (!c->dialog) title_icon(c);
   color_areas(c);
@@ -806,7 +858,7 @@ static void load_form(Ctx *c) {
       label = be32(r + 20);
       if (label >= size) label = 0;
       if (label) *(u32 *)(r + 20) = (u32)m + label;
-      if (p->type == BUTTONC) c->picture[i] = be16(r + 24);
+      if (p->type == BUTTONC || p->type == PUSHBUTTONC) c->picture[i] = be16(r + 24);
       p->popup = be16(r + 26);
     } else if (p->type == FIELDEDITC) {
       p->border = 1;
@@ -843,6 +895,7 @@ static void push_level(Ctx *c) {
   MemMove(l->picture, c->picture, sizeof(l->picture));
   MemMove(l->obj, c->obj, sizeof(l->obj));
   l->under = save_screen();
+  MemMove(&l->late, &c->late, sizeof(Late));
   c->level[c->depth++] = l;
   c->mem = 0;
   c->handler = 0;
@@ -863,10 +916,12 @@ static void pop_level(Ctx *c) {
   MemMove(c->comp, l->comp, sizeof(l->comp));
   MemMove(c->picture, l->picture, sizeof(l->picture));
   MemMove(c->obj, l->obj, sizeof(l->obj));
+  MemMove(&c->late, &l->late, sizeof(Late));
   if (l->under) {               /* the components may have new contents */
     u16 i;
     WinRestoreBits(l->under, 0, 0);
     for (i = 0; i < c->count; i++) draw(c, i);
+    draw_late(c);
     box_lines(c);
   } else {
     draw_all(c);
@@ -1329,6 +1384,13 @@ static u16 hit(Ctx *c, s16 x, s16 y) {
   return 0;
 }
 
+/* Text goes in at the end, so that is where the cursor is. Programs read it
+ * (a pointer at 36) to search on from there. */
+static void cursor_to_rear(u8 *o) {
+  const char *t = (const char *)be32(o + 22);
+  *(u32 *)(o + 36) = t ? (u32)t + StrLen(t) : 0;
+}
+
 /* one field at a time has the keys: component index + 1, or none */
 static void focus(Ctx *c, u16 which) {
   u16 i;
@@ -1374,8 +1436,25 @@ static int field_key(Ctx *c, u16 chr) {
     return 0;
   }
   *(u16 *)(o + 20) = StrLen((const char *)t);
+  cursor_to_rear(o);
   draw(c, i);
   return 1;
+}
+
+/* A program's own keyboard (the kana one of the memo pad) posts its keys, a
+ * byte at a time, and the field which has the keys takes them. */
+static int posted_key(Ctx *c, u8 byte) {
+  u16 chr = byte;
+  if (c->lead) {
+    chr = (u16)c->lead << 8 | byte;
+    c->lead = 0;
+  } else if (byte >= 0x81) {
+    u16 i;
+    for (i = 0; i < c->count; i++)
+      if (c->comp[i].type == FIELDEDITC && c->obj[i][9] && c->obj[i][8]) { c->lead = byte; return 1; }
+    return 0;
+  }
+  return field_key(c, chr == 13 ? 10 : chr);
 }
 
 static int pressed_look(u8 t) { return t == BUTTONC || t == POPUPTRIGGERC || t == DBOXTRIGGERC || t == REPEATBUTTONC; }
@@ -2240,7 +2319,7 @@ static __attribute__((noinline)) void dirty_stack(void) {
   (void)junk[0];
 }
 
-u32 cv_call(Ctx *c, u16 sel, u32 *a) {
+__attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   {
     u32 result;
     int done = cvdb_call(&c->cvdb, sel, a, &result);
@@ -2431,6 +2510,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         const CvEvent *ev = (const CvEvent *)a[0];
         u16 tail = c->tail;
         if (!ev) return 0;
+        if (ev->type == KEYBOARDEVENT && posted_key(c, (u8)(ev->data >> 8))) return 1;
         post(c, (u16)ev->type, ev->object, ev->data);
         if (tail != c->tail) c->queue[tail].more = *(const u16 *)ev->rest;
         return 1;
@@ -2475,7 +2555,9 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       }
     case 0x063d: /* FMGetStringWidth(text) */
       return a[0] ? width_in(c, (const char *)a[0], StrLen((const char *)a[0])) : 0;
-    case 0x063a: /* FMSetTextAttribute(grey, style, underline): one look here */
+    case 0x063a: /* FMSetTextAttribute(grey, style, underline): style 4 is the
+                    reversed one; the others look the same here */
+      c->reverse = (u8)a[1] == 4;
       return 0;
     case 0x063b: /* FMDrawChar(x, y, code) */
       {
@@ -2557,6 +2639,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         *(u16 *)(o + 18) = (u16)a[2];
         *(u16 *)(o + 20) = a[1] ? StrLen((const char *)a[1]) : 0;
         *(u32 *)(o + 22) = a[1];
+        cursor_to_rear(o);
         draw(c, (u16)(p - c->comp));
       }
       return 0;
@@ -2571,7 +2654,10 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0639: /* FMSetFont(font): 0 is the small one, the others are ours */
       c->small = (u8)a[0] == 0;
       return 0;
-    case 0x0566: /* FieldEditSetCursorToRear: the cursor is always there */
+    case 0x0566: /* FieldEditSetCursorToRear(field) */
+      p = component(c, a[0]);
+      if (p && p->type == FIELDEDITC) cursor_to_rear(c->obj[p - c->comp]);
+      return 0;
     case 0x0529: /* SetRepeatKeyPeriod */
     case 0x077b: /* SystemSoundOn */
       return 0;
@@ -2588,6 +2674,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (p && p->type == FIELDEDITC) {
         u8 *o = c->obj[p - c->comp];
         *(u16 *)(o + 20) = be32(o + 22) ? StrLen((const char *)be32(o + 22)) : 0;
+        cursor_to_rear(o);
         draw(c, (u16)(p - c->comp));
       }
       return 0;
@@ -2703,6 +2790,12 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (a[2]) {
         chars_in(c, (const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
         color_text(c, (s16)a[0], (s16)a[1]);
+        if (c->laying && c->reverse && StrLen((const char *)a[2]) < (s16)sizeof(c->late.text)) {
+          MemMove(c->late.text, (const void *)a[2], StrLen((const char *)a[2]) + 1);
+          c->late.x = (s16)a[0];
+          c->late.y = (s16)a[1];
+          c->late.small = c->small;
+        }
       }
       return 0;
     case 0x0406: /* DrawDot(grey, x, y, style) */
