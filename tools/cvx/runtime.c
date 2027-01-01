@@ -1049,8 +1049,9 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0449: /* SaveImage(picture, x, y, width, height, type) */
       save_image((u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[5] == 2);
       return 0;
-    case 0x0547: /* GetOSVersion: programs use their greys only on 1.5 */
-      return (u32)"ver 1.5";
+    case 0x0547: /* GetOSVersion: programs use their greys only on 1.5. One
+                  * reads the last three characters as a number, above 1.49 */
+      return (u32)"ver 1.50";
     case 0x0743: /* TimeoutPeriodic(id, milliseconds) */
       return timer_start(c, (u32 *)a[0], a[1], 1);
     case 0x0744: /* TimeoutId(id, milliseconds, periodic) */
@@ -1068,7 +1069,9 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
 static void patch_calls(u8 *image, u32 text_size, u32 trampoline) {
   u32 i;
   for (i = 0; i + 8 <= text_size; i += 2) {
-    u8 *s = image + i;
+    /* not image + i: with -mshort the compiler cuts an offset added to a
+     * pointer down to 16 bits, and programs go past 32 KB */
+    u8 *s = (u8 *)((u32)image + i);
     u16 sel;
     if (s[0] != 0x70 || s[2] != 0x4e || s[3] < 0x41 || s[3] > 0x47 || be16(s + 4) != 0x4e75) continue;
     sel = (u16)((s[3] & 7) << 8 | s[1]);
@@ -1108,10 +1111,11 @@ static void run(void) {
   if (!c->name) c->name = "?";
 
   for (i = 0; i < relocs; i++) {
-    u32 at = be32(reloc + i * 8) + (i < text_relocs ? 0 : text_size);
+    const u8 *entry = (const u8 *)((u32)reloc + i * 8);
+    u32 at = be32(entry) + (i < text_relocs ? 0 : text_size);
     /* only 32 bit absolute ones; PC relative branches are right as they are */
-    if ((reloc[i * 8 + 7] & 0xe0) != 0x40) continue;
-    if (at + 4 <= load_size) *(u32 *)(image + at) += (u32)image;
+    if ((entry[7] & 0xe0) != 0x40) continue;
+    if (at + 4 <= load_size) *(u32 *)((u32)image + at) += (u32)image;
   }
   *(u16 *)c->trampoline = 0x227c;       /* move.l #c,a1 */
   *(u32 *)(c->trampoline + 2) = (u32)c;

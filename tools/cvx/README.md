@@ -18,7 +18,7 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 
 ## State
 
-Twelve applications, desktop build of PumpkinOS only (not tried on a phone).
+Seventeen applications, desktop build of PumpkinOS only (not tried on a phone).
 "Play" means input beyond the first screen was tried.
 
 | application | converts | first screen | play | not done / noted missing |
@@ -35,6 +35,9 @@ Twelve applications, desktop build of PumpkinOS only (not tried on a phone).
 | pharaoh | yes | board, walls and buttons; level and move count missing | untried | SoundOff, AlarmSoundOn |
 | godori | yes | panics | - | writes the screen address register |
 | bluemarble | no | - | - | program over 64 KB |
+| reading log | yes | black screen | untried | database calls |
+| cash book | yes | only one button | untried | database and table calls |
+| subway, puzzle bobble, bible | no | - | - | program over 64 KB |
 
 ## Screen switching and time
 
@@ -51,7 +54,7 @@ assumptions, the SDK headers do not say.
   "CellVic 진단: <name>", as a hexadecimal number (trap, then call number). The
   memo is rewritten on the next run.
 
-Not done: menus (help, about), databases, date and time, sound, network,
+Not done: menus (help, about), databases, sound, network,
 several component types. The thick lines between the 3x3 sudoku boxes are
 drawn by the runtime, not by the application's form.
 
