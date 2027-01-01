@@ -56,6 +56,10 @@ rectangle over text (the highlight of a row) is shown as a frame.
 Borders follow the BorderStyle of a component (dotted, rounded), fields have a
 dotted line under each line and dialog titles are white on black.
 
+Active areas (ActiveAreaEnable and the touch down/up events) and the pen
+events of pictures are there, for key pads drawn by the application. Message
+boxes, lists, menus and dialogs give back the screen as it was under them.
+
 ## Screen switching and time
 
 `ChangeWindow` sends pictures and filled rectangles to the application's 4 bit

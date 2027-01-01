@@ -33,6 +33,8 @@ u16 FntWordWrap(const char *s, u16 width);
 u16 StrLen(const char *s);
 void *FrmNewForm(u16 id, const char *title, s16 x, s16 y, s16 w, s16 h, u16 modal, u16 def, u16 help, u16 menu);
 void FrmSetActiveForm(void *form);
+void *WinSaveBits(const Rect *source, u16 *error);
+void WinRestoreBits(void *saved, s16 x, s16 y);
 void FrmDrawForm(void *form);
 void FrmDeleteForm(void *form);
 u16 SysAppStartup(s16 **info, void **prev, void **globals);
@@ -71,6 +73,8 @@ typedef struct { s16 type; u8 penDown, tapCount; s16 x, y; u8 data[16]; } PalmEv
 #define PENUPEVENT 4
 #define FORMLOADEVENT 9
 #define COMPONENTSELECTEVENT 16
+#define COMPONENTPENDOWNEVENT 19
+#define COMPONENTPENUPEVENT 20
 #define POPUPCLOSEEVENT 29
 #define APPSTOPEVENT 42
 #define TIMEOUTEVENT 34
@@ -96,6 +100,11 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define LEVELS 4                /* a form and the dialogs over it */
 
 #define MAXCOMP 112
+#define KEPT 4                  /* saved screen parts kept sharp */
+#define AREAS 32                /* touch areas of the application */
+#define AREATOUCHDOWNEVENT 52
+#define AREATOUCHUPEVENT 53
+#define AREATOUCHOUTEVENT 54
 #define QUEUE 8
 #define LINE 12
 #define TIMERS 8
@@ -117,6 +126,7 @@ typedef struct {
   u32 handler, drawer;
   u8 *mem;
   u8 loaded, dialog;
+  void *under;                  /* the screen as it was under the dialog */
   Comp comp[MAXCOMP];
   u16 picture[MAXCOMP];
   u8 *obj[MAXCOMP];
@@ -129,12 +139,17 @@ typedef struct {
   u32 handler;
   u16 count, selected, head, tail;
   u16 down;                     /* component index + 1 under the pen */
+  u16 canvas;                   /* number of the picture under the pen */
   u8 *window;                   /* 4 bit drawing buffer, 0 for the screen */
   u16 fill;                     /* SetPatternFill: rectangles are filled */
   u16 back, border, space;      /* and what SetPatternFill4 says with it */
   u16 window_w, window_h;
   u8 stopped, loaded;
   CvDb cvdb;
+  struct { const u8 *buffer; void *bits; u16 sum, w, h; } kept[KEPT];
+  u16 kept_next;
+  struct { u32 id; s16 x1, y1, x2, y2; u8 on, suspended, depth; } area[AREAS];
+  u16 area_down, areas_made;    /* area index + 1 under the pen */
   struct { u16 type, object, data, more; } queue[QUEUE];
   u16 popup;                    /* component index + 1 set by PopupSetList */
   const char *const *items;
@@ -380,6 +395,28 @@ static void draw(Ctx *c, u16 i) {
         dot_row(p->left, p->right,
                 p->top + (s16)((u16)mul((u16)(p->bottom - p->top), k) / lines));
     }
+    if (be16(o + 16) > 1 && be16(o + 16) <= 10) {  /* text on the lines, wrapped */
+      u16 lines = be16(o + 16), total = 0, skip, k, n;
+      u16 room = (u16)(p->right - p->left - 4);
+      const char *m = t;
+      s16 w = 0, ly = p->top;
+      while (m && *m && total < 60 && (n = FntWordWrap(m, room)) != 0) { m += n; total++; }
+      skip = total > lines ? total - lines : 0;   /* the last lines stay in sight */
+      for (k = 0; k < skip; k++) t += FntWordWrap(t, room);
+      for (k = 0; k < total - skip; k++) {
+        u16 len;
+        n = FntWordWrap(t, room);
+        len = n;
+        while (len && t[len - 1] == '\n') len--;
+        ly = p->top + (s16)((u16)mul((u16)(p->bottom - p->top), k + 1) / lines) - 11;
+        WinDrawChars(t, len, p->left + 2, ly);
+        w = FntCharsWidth(t, len);
+        t += n;
+      }
+      if (total == 0) ly = p->top + (s16)((u16)(p->bottom - p->top) / lines) - 11;
+      if (o[9]) WinDrawLine(p->left + 2 + w, ly, p->left + 2 + w, ly + 10);
+      return;
+    }
     {                           /* the end of a long text stays in sight */
       s16 room = p->right - p->left - 4, w;
       while (t && *t && (w = FntCharsWidth(t, StrLen(t))) > room) t += (u8)*t >= 0x81 && t[1] ? 2 : 1;
@@ -448,6 +485,19 @@ static void draw_all(Ctx *c) {
   if (c->dialog && c->drawer) ((void (*)(void))c->drawer)();
   for (i = 0; i < c->count; i++) draw(c, i);
   box_lines(c);
+}
+
+/* Windows over a form give back what was under them: the application draws
+ * frames and captions of its own there, which we could not draw again. */
+static void *save_screen(void) {
+  Rect all = { 0, 0, 160, 160 };
+  u16 error = 0;
+  return WinSaveBits(&all, &error);
+}
+
+static void restore_screen(Ctx *c, void *saved) {
+  if (saved) WinRestoreBits(saved, 0, 0);
+  else if (c->loaded) draw_all(c);
 }
 
 static void *resource(u32 type, u16 id) {
@@ -535,6 +585,7 @@ static void push_level(Ctx *c) {
   MemMove(l->comp, c->comp, sizeof(l->comp));
   MemMove(l->picture, c->picture, sizeof(l->picture));
   MemMove(l->obj, c->obj, sizeof(l->obj));
+  l->under = save_screen();
   c->level[c->depth++] = l;
   c->mem = 0;
   c->handler = 0;
@@ -542,6 +593,12 @@ static void push_level(Ctx *c) {
 
 static void pop_level(Ctx *c) {
   Level *l = c->level[--c->depth];
+  {
+    u16 i;
+    for (i = 0; i < AREAS; i++)
+      if (c->area[i].depth > c->depth) c->area[i].on = 0;
+    c->area_down = 0;
+  }
   if (c->mem) MemPtrFree(c->mem);
   c->count = l->count; c->selected = l->selected;
   c->handler = l->handler; c->drawer = l->drawer;
@@ -549,10 +606,17 @@ static void pop_level(Ctx *c) {
   MemMove(c->comp, l->comp, sizeof(l->comp));
   MemMove(c->picture, l->picture, sizeof(l->picture));
   MemMove(c->obj, l->obj, sizeof(l->obj));
+  if (l->under) {               /* the components may have new contents */
+    u16 i;
+    WinRestoreBits(l->under, 0, 0);
+    for (i = 0; i < c->count; i++) draw(c, i);
+    box_lines(c);
+  } else {
+    draw_all(c);
+  }
   MemPtrFree(l);
   c->popup = 0;
   c->down = 0;
-  draw_all(c);
 }
 
 /* Palm has 100 ticks a second. Without libgcc the division is done by hand. */
@@ -617,11 +681,13 @@ static int tap(Ctx *c, s16 *x, s16 *y) {
 static void popup(Ctx *c) {
   u16 top = 0, i, rows, paged = c->nitems > 12;
   s16 x, y, height, first;
+  void *under;
   if (!c->popup || !c->nitems) return;
   rows = paged ? 10 : c->nitems;
   height = (rows + (paged ? 2 : 0)) * LINE + 2;
   first = (160 - height) / 2;
   if (paged && c->preset < c->nitems) top = c->preset / rows * rows;
+  under = save_screen();
   for (;;) {
     s16 row = first + 1;
     erase(22, first, 116, height);
@@ -635,7 +701,7 @@ static void popup(Ctx *c) {
       }
     }
     if (paged) text("▼ 다음", 24, 136, first + 1 + (rows + 1) * LINE, 1);
-    if (!tap(c, &x, &y)) return;
+    if (!tap(c, &x, &y)) break;
     if (x < 22 || x > 137 || y < first || y >= first + height) break;
     i = (y - first - 1) / LINE;
     if (paged) {
@@ -648,47 +714,59 @@ static void popup(Ctx *c) {
       break;
     }
   }
-  draw_all(c);
+  restore_screen(c, under);
+  if (c->popup) draw(c, c->popup - 1);
 }
 
 /* Returns the id of the button: OK 241, cancel 242, yes 243, no 244. */
 static u16 message(Ctx *c, const char *caption, const char *msg, u16 flags) {
-  s16 x, y, row = 46;
-  u16 two = flags & 12 ? 1 : flags & 2 ? 1 : 0, yes = flags & 12;
-  erase(10, 28, 140, 104);
-  frame(10, 28, 149, 131);
-  text(caption, 14, 146, 31, 1);
-  WinDrawLine(10, 43, 149, 43);
-  while (msg && *msg && row < 110) {
-    u16 n = FntWordWrap(msg, 132), len = n;
+  s16 x, y, row, top, height, by;
+  u16 two = flags & 12 ? 1 : flags & 2 ? 1 : 0, yes = flags & 12, lines = 0, k, id;
+  const char *m = msg;
+  void *under;
+  while (m && *m && lines < 10) {       /* the box is as tall as the text */
+    u16 n = FntWordWrap(m, 132);
     if (!n) break;
+    m += n;
+    lines++;
+  }
+  height = (s16)(lines * LINE) + 38;
+  if (height < 104) height = 104;
+  top = (160 - height) / 2;
+  row = top + 18;
+  by = top + height - 17;
+  under = save_screen();
+  erase(10, top, 140, height);
+  frame(10, top, 149, top + height - 1);
+  text(caption, 14, 146, top + 3, 1);
+  WinDrawLine(10, top + 15, 149, top + 15);
+  for (k = 0; k < lines; k++) {
+    u16 n = FntWordWrap(msg, 132), len = n;
     while (len && (msg[len - 1] == '\n' || msg[len - 1] == ' ')) len--;
     WinDrawChars(msg, len, 14, row);
     msg += n;
     row += LINE;
   }
   if (!two) {
-    frame(62, 114, 98, 127);
-    text("확인", 63, 98, 115, 1);
+    frame(62, by, 98, by + 13);
+    text("확인", 63, 98, by + 1, 1);
     tap(c, &x, &y);
-    if (c->loaded) draw_all(c);
-    return 241;
-  }
-  frame(32, 114, 68, 127);
-  text(yes ? "예" : "확인", 33, 68, 115, 1);
-  frame(92, 114, 128, 127);
-  text(yes ? "아니오" : "취소", 93, 128, 115, 1);
-  for (;;) {            /* one of the two has to be chosen */
-    tap(c, &x, &y);
-    if (c->stopped) return yes ? 244 : 242;
-    if (y >= 114 && y <= 127 && x >= 32 && x <= 68) break;
-    if (y >= 114 && y <= 127 && x >= 92 && x <= 128) {
-      if (c->loaded) draw_all(c);
-      return yes ? 244 : 242;
+    id = 241;
+  } else {
+    frame(32, by, 68, by + 13);
+    text(yes ? "예" : "확인", 33, 68, by + 1, 1);
+    frame(92, by, 128, by + 13);
+    text(yes ? "아니오" : "취소", 93, 128, by + 1, 1);
+    for (;;) {          /* one of the two has to be chosen */
+      tap(c, &x, &y);
+      if (c->stopped) { id = yes ? 244 : 242; break; }
+      if (y < by || y > by + 13) continue;
+      if (x >= 32 && x <= 68) { id = yes ? 243 : 241; break; }
+      if (x >= 92 && x <= 128) { id = yes ? 244 : 242; break; }
     }
   }
-  if (c->loaded) draw_all(c);
-  return yes ? 243 : 241;
+  restore_screen(c, under);
+  return id;
 }
 
 static int pressable(u8 t) {
@@ -696,10 +774,24 @@ static int pressable(u8 t) {
          t == REPEATBUTTONC || t == SCROLLBARC || t == TABLEC;
 }
 
+/* The picture under the pen (component index + 1). Applications make buttons of
+ * them, and whole key pads which lie over the rest of a form. */
+static u16 canvas_at(Ctx *c, s16 x, s16 y) {
+  u16 i;
+  for (i = c->count; i > 0; i--) {
+    const Comp *p = &c->comp[i - 1];
+    if (c->obj[i - 1][8] && p->type == CANVASC &&
+        x >= p->left && x <= p->right && y >= p->top && y <= p->bottom) return i;
+  }
+  return 0;
+}
+
 static u16 hit(Ctx *c, s16 x, s16 y) {
   u16 i;
   for (i = c->count; i > 0; i--) {
     const Comp *p = &c->comp[i - 1];
+    if (c->obj[i - 1][8] && p->type == CANVASC && c->picture[i - 1] &&
+        x >= p->left && x <= p->right && y >= p->top && y <= p->bottom) return 0;
     if (c->obj[i - 1][8] && pressable(p->type) &&
         x >= p->left && x <= p->right && y >= p->top && y <= p->bottom) return i;
   }
@@ -799,12 +891,14 @@ static void menu_run(Ctx *c) {
   u16 id = be16(c->form + 24), bar = 0, size, bars, n, i;
   const u8 *m, *b;
   PalmEvent e;
+  void *under;
   if (c->dialog || !id) return;
   m = resource(0x4356586eUL /* CVXn */, id);
   if (!m) return;
   size = (u16)MemPtrSize((void *)m);
   bars = m[6] > 5 ? 5 : m[6];
   if (!bars) return;
+  under = save_screen();
   for (;;) {
     b = m + be16(m + 14 + bar * 4);
     n = b[10];
@@ -837,8 +931,33 @@ static void menu_run(Ctx *c) {
     EvtGetEvent(&e, -1);
     if (e.type == appStopEvent) { c->stopped = 1; return; }
   } while (e.type != penUpEvent);
-  draw_all(c);
+  restore_screen(c, under);
   if (i < n) post(c, MENUSELECTEVENT, be16(b + 20 + i * 16), 0);
+}
+
+/* Active areas are rectangles of the screen which report the pen themselves,
+ * over whatever is drawn there: key pads are made of them. */
+static u16 area_at(Ctx *c, s16 x, s16 y) {      /* index + 1 */
+  u16 i;
+  for (i = AREAS; i > 0; i--) {
+    if (c->area[i - 1].on && !c->area[i - 1].suspended && c->area[i - 1].depth == c->depth &&
+        x >= c->area[i - 1].x1 && x <= c->area[i - 1].x2 &&
+        y >= c->area[i - 1].y1 && y <= c->area[i - 1].y2) return i;
+  }
+  return 0;
+}
+
+static void area_post(Ctx *c, u16 type, u32 id) {       /* the id is at offset 6 */
+  u16 at = c->tail;
+  post(c, type, 0, (u16)(id >> 16));
+  if (c->tail != at) c->queue[at].more = (u16)id;
+}
+
+static u16 area_index(Ctx *c, u32 id) {         /* index + 1 */
+  u16 i;
+  for (i = 0; i < AREAS; i++)
+    if (c->area[i].on && c->area[i].id == id) return i + 1;
+  return 0;
 }
 
 static int event_get(Ctx *c, CvEvent *out) {
@@ -871,12 +990,30 @@ static int event_get(Ctx *c, CvEvent *out) {
     } else if (e.type == keyDownEvent && !(*(u16 *)(e.data + 4) & commandKeyMask) &&
                field_key(c, *(u16 *)e.data)) {
       continue;
+    } else if (e.type == penDownEvent && (c->area_down = area_at(c, e.x, e.y)) != 0) {
+      area_post(c, AREATOUCHDOWNEVENT, c->area[c->area_down - 1].id);
+    } else if (e.type == penUpEvent && c->area_down) {
+      u16 i = c->area_down - 1;
+      c->area_down = 0;
+      if (c->area[i].on)
+        area_post(c, area_at(c, e.x, e.y) == i + 1 ? AREATOUCHUPEVENT : AREATOUCHOUTEVENT, c->area[i].id);
     } else if (e.type == penDownEvent && (c->down = hit(c, e.x, e.y)) != 0) {
       if (pressed_look(c->comp[c->down - 1].type)) invert_inside(&c->comp[c->down - 1]);
     } else if ((e.type == penDownEvent || (e.type == penUpEvent && !c->down)) &&
                e.x >= 0 && e.x < 160 && e.y >= 0 && e.y < 160) {
       /* outside the components: the program gets the pen itself */
       post(c, e.type == penDownEvent ? PENDOWNEVENT : PENUPEVENT, 0, (u16)(e.x << 8 | e.y));
+      {
+        u16 i = canvas_at(c, e.x, e.y);
+        if (e.type == penDownEvent) {
+          c->canvas = i ? c->comp[i - 1].id : 0;
+          if (i) post(c, COMPONENTPENDOWNEVENT, c->canvas, (u16)(e.x << 8 | e.y));
+        } else if (c->canvas) {
+          if (i && c->comp[i - 1].id == c->canvas)
+            post(c, COMPONENTPENUPEVENT, c->canvas, (u16)(e.x << 8 | e.y));
+          c->canvas = 0;
+        }
+      }
     } else if (e.type == penUpEvent && c->down) {
       u16 i = c->down, old = c->selected;
       c->down = 0;
@@ -1064,6 +1201,54 @@ static void save_image(u8 *dst, s16 x, s16 y, u16 w, u16 h, int grey) {
       }
     }
   }
+}
+
+static u32 mul(u16 a, u16 b);
+
+/* What an application saves of the screen has only one bit for four of our
+ * dots, and text put back from it falls apart. The dots are kept beside it,
+ * for as long as the application leaves its buffer as it was. */
+static u16 checksum(const u8 *p, u16 n) {
+  u16 s = 0, i;
+  for (i = 0; i < n; i++) s = (u16)((s << 1 | s >> 15) + p[i]);
+  return s;
+}
+
+static u16 saved_size(u16 w, u16 h, int grey) {
+  u16 dots = (u16)mul(w, h);
+  return grey ? (u16)((dots + 1) >> 1) : (u16)((dots + 7) >> 3);
+}
+
+static void keep_dots(Ctx *c, const u8 *buffer, s16 x, s16 y, u16 w, u16 h, int grey) {
+  Rect r = { x, y, (s16)w, (s16)h };
+  u16 error = 0, i;
+  if (!buffer || !w || !h || w > 160 || h > 160) return;
+  for (i = 0; i < KEPT; i++)
+    if (c->kept[i].buffer == buffer) break;
+  if (i == KEPT) {
+    i = c->kept_next;
+    c->kept_next = (u16)((i + 1) & (KEPT - 1));
+  }
+  if (c->kept[i].bits) MemPtrFree(c->kept[i].bits);     /* a window is a chunk */
+  c->kept[i].bits = WinSaveBits(&r, &error);
+  c->kept[i].buffer = c->kept[i].bits ? buffer : 0;
+  c->kept[i].w = w;
+  c->kept[i].h = h;
+  c->kept[i].sum = checksum(buffer, saved_size(w, h, grey));
+}
+
+/* Returns 1 when the kept dots were put instead of the buffer. */
+static int put_kept(Ctx *c, const u8 *buffer, s16 x, s16 y, u16 w, u16 h, int grey) {
+  u16 i;
+  for (i = 0; i < KEPT; i++) {
+    if (!buffer || c->kept[i].buffer != buffer || c->kept[i].w != w || c->kept[i].h != h) continue;
+    if (c->kept[i].sum != checksum(buffer, saved_size(w, h, grey))) return 0;
+    WinRestoreBits(c->kept[i].bits, x, y);       /* which lets them go */
+    c->kept[i].bits = 0;
+    c->kept[i].buffer = 0;
+    return 1;
+  }
+  return 0;
 }
 
 static u32 mul(u16 a, u16 b) {
@@ -1399,6 +1584,40 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0310: /* FormSetEventHandler */
       c->handler = a[0];
       return 0;
+    case 0x0202: /* ActiveAreaEnable(&id, code, mode, x1, y1, x2, y2) */
+      {
+        u16 i;
+        if (!a[0]) return 1;
+        for (i = 0; i < AREAS && c->area[i].on; i++) {}
+        if (i == AREAS) return 1;
+        c->area[i].id = 0x41410000UL | ++c->areas_made;
+        c->area[i].x1 = (s16)a[3]; c->area[i].y1 = (s16)a[4];
+        c->area[i].x2 = (s16)a[5]; c->area[i].y2 = (s16)a[6];
+        c->area[i].on = 1;
+        c->area[i].suspended = 0;
+        c->area[i].depth = (u8)c->depth;
+        *(u32 *)a[0] = c->area[i].id;
+        return 0;
+      }
+    case 0x0203: /* ActiveAreaSuspend(id, flag) */
+    case 0x0204: /* ActiveAreaDisable(id) */
+      {
+        u16 i = area_index(c, a[0]);
+        if (!i) return 1;
+        if (sel == 0x0204) c->area[i - 1].on = 0;
+        else c->area[i - 1].suspended = (u8)a[1] != 0;
+        return 0;
+      }
+    case 0x0205: /* ActiveAreaRead(id, &x1, &y1, &x2, &y2) */
+      {
+        u16 i = area_index(c, a[0]);
+        if (!i) return 1;
+        if (a[1]) *(s16 *)a[1] = c->area[i - 1].x1;
+        if (a[2]) *(s16 *)a[2] = c->area[i - 1].y1;
+        if (a[3]) *(s16 *)a[3] = c->area[i - 1].x2;
+        if (a[4]) *(s16 *)a[4] = c->area[i - 1].y2;
+        return 0;
+      }
     case 0x0311: /* FormDraw */
       draw_all(c);
       return 0;
@@ -1612,7 +1831,9 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       box((u16)a[0], 0, 0, 160, 160);
       return 0;
     case 0x0409: /* PutRec(bitmap, x, y, width, height, style, invert) */
-      put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], (u16)a[6] != 0);
+      if ((u16)a[6] != 0 ||
+          !put_kept(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0))
+        put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], (u16)a[6] != 0);
       return 0;
     case 0x040c: /* ClearRec(grey, x, y, width, height, style) */
       box((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
@@ -1716,7 +1937,9 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     /* 0448-0459 are the 16 grey versions of the drawing calls. They are not in
      * the SDK headers; the accounts program picks one or the other. */
     case 0x0448: /* PutImage(picture, x, y, width, height, style, type) */
-      if ((u16)a[6] == 2) {     /* 16 greys */
+      if (put_kept(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] == 2)) {
+        return 0;
+      } else if ((u16)a[6] == 2) {     /* 16 greys */
         put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
       } else {                  /* 1 bit */
         put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], 0);
@@ -1724,6 +1947,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return 0;
     case 0x0449: /* SaveImage(picture, x, y, width, height, type) */
       save_image((u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[5] == 2);
+      keep_dots(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[5] == 2);
       return 0;
     case 0x0547: /* GetOSVersion: programs use their greys only on 1.5. One
                   * reads the last three characters as a number, above 1.49 */

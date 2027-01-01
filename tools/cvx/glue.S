@@ -46,6 +46,8 @@
         trapfn WinEraseLine, 0xA215, 4
         trapfn TimGetTicks, 0xA0F7, 0
         trapfn WinGetPixel, 0xA381, 2
+        trapfn WinSaveBits, 0xA207, 4
+        trapfn WinRestoreBits, 0xA208, 4
         trapfn SysTaskDelay, 0xA0A0, 2
         trapfn PrefGetAppPreferences, 0xA2D3, 8
         trapfn PrefSetAppPreferences, 0xA2D4, 8
