@@ -97,6 +97,8 @@ typedef struct {
   u32 handler;
   u16 count, selected, head, tail;
   u16 down;                     /* component index + 1 under the pen */
+  u8 *window;                   /* 4 bit drawing buffer, 0 for the screen */
+  u16 window_w, window_h;
   u8 stopped, loaded;
   struct { u16 type, object, data; } queue[QUEUE];
   u16 popup;                    /* component index + 1 set by PopupSetList */
@@ -492,6 +494,43 @@ static void save_image(u8 *dst, s16 x, s16 y, u16 w, u16 h, int grey) {
   }
 }
 
+static u32 mul(u16 a, u16 b) {
+  u32 r = a;
+  __asm__("mulu.w %1,%0" : "+d"(r) : "d"(b));
+  return r;
+}
+
+/* ChangeWindow turns drawing to a buffer of the application, 16 greys, two
+ * pixels a byte, which it later puts on the screen as a picture. Only filled
+ * rectangles and pictures are drawn there; lines and text are left out. */
+static void window_pixel(Ctx *c, s16 x, s16 y, u8 v) {
+  u32 n;
+  if (x < 0 || y < 0 || (u16)x >= c->window_w || (u16)y >= c->window_h) return;
+  n = mul(y, c->window_w) + x;
+  if (n & 1) c->window[n >> 1] = (u8)((c->window[n >> 1] & 0xf0) | v);
+  else c->window[n >> 1] = (u8)((c->window[n >> 1] & 0x0f) | (v << 4));
+}
+
+static void window_fill(Ctx *c, u8 v, s16 x, s16 y, s16 w, s16 h) {
+  s16 i, j;
+  for (j = 0; j < h && j < 320; j++)
+    for (i = 0; i < w && i < 320; i++) window_pixel(c, x + i, y + j, v);
+}
+
+static void window_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h, int grey) {
+  u16 i, j;
+  u32 n = 0;
+  if (!src || w > 320 || h > 320) return;
+  for (j = 0; j < h; j++) {
+    for (i = 0; i < w; i++, n++) {
+      u8 v;
+      if (grey) v = (n & 1) ? src[n >> 1] & 15 : src[n >> 1] >> 4;
+      else v = (src[n >> 3] >> (7 - (u16)(n & 7))) & 1 ? 15 : 0;
+      window_pixel(c, x + i, y + j, v);
+    }
+  }
+}
+
 static char *number(char *p, char *end, u32 v, u16 base, int negative, u16 width, char pad) {
   char digits[12];
   u16 n = 0;
@@ -561,12 +600,6 @@ static void line(u16 grey, s16 x1, s16 y1, s16 x2, s16 y2) {
 
 /* An outline: for each row the widest x inside the ellipse, joined to the
  * row before so that there are no gaps. Only 16 x 16 bit multiplications. */
-static u32 mul(u16 a, u16 b) {
-  u32 r = a;
-  __asm__("mulu.w %1,%0" : "+d"(r) : "d"(b));
-  return r;
-}
-
 static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry) {
   s16 dy, x, prev = -1;
   u32 limit;
@@ -704,7 +737,41 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     sel = plain;
     a[0] = (u16)a[0] >= 8;
   }
+  if (c->window) {
+    switch (sel) {
+      case 0x0405: /* ClearScreen */
+        window_fill(c, (u16)a[0] ? 15 : 0, 0, 0, c->window_w, c->window_h);
+        return 0;
+      case 0x040c: /* ClearRec */
+        window_fill(c, (u16)a[0] ? 15 : 0, (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
+        return 0;
+      case 0x0409: /* PutRec */
+        window_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0);
+        return 0;
+      case 0x0448: /* PutImage */
+        window_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] == 2);
+        return 0;
+      case 0x0406: case 0x0407: case 0x0414: case 0x0415: case 0x0416:
+      case 0x0428: case 0x063c: /* lines, shapes and text: not in a buffer yet */
+        return 0;
+    }
+  }
   switch (sel) {
+    case 0x0422: /* ChangeWindow(buffer, width, height, &old, &old width, &old height) */
+      if (a[3]) *(u32 *)a[3] = (u32)c->window;  /* 0 stands for the screen */
+      if (a[4]) *(u16 *)a[4] = c->window ? c->window_w : 160;
+      if (a[5]) *(u16 *)a[5] = c->window ? c->window_h : 160;
+      c->window = (u8 *)a[0];
+      c->window_w = (u16)a[1];
+      c->window_h = (u16)a[2];
+      return 0;
+    case 0x0516: /* RefFineTimeRead, taken to be in microseconds */
+      {                         /* ticks * 10000, without a 32 bit multiply */
+        u32 t = TimGetTicks();
+        return (t << 13) + (t << 10) + (t << 9) + (t << 8) + (t << 4);
+      }
+    case 0x0518: /* RefFineTimeDiff(begin, end) */
+      return a[1] - a[0];
     case 0x0306: /* SystemHandleEvent */
     case 0x0317: /* MenuHandleEvent */
       return 0;

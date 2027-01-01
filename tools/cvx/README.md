@@ -18,21 +18,30 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 
 ## State
 
-Tried with nine applications on the desktop build of PumpkinOS (not on a phone):
+Twelve applications, desktop build of PumpkinOS only (not tried on a phone).
+"Play" means input beyond the first screen was tried.
 
-| application | result | calls noted as missing |
-|---|---|---|
-| sudoku | screen, cell and button input, puzzle lists, message boxes | none in this run |
-| vexed | first level shows, one block move works; bottom buttons clipped | FMSetFont |
-| omok | board shows, tapping places stones | CheckBoxSelectOn, SetPatternFill |
-| clock | screen shows; date and time are not read | database and date calls |
-| pharaoh | only the bottom buttons show | SoundOff |
-| alba | title screen; after a tap the game screen is garbled | |
-| freecell | title screen; the "new game" button does nothing yet | FMSetFont |
-| sachunsung | title picture in greys; a tap shows the tiles | none seen |
-| godori | panics reading 0xFFFFFA00 (screen address register) | GetSystemToolStatus, SystemToolDisable |
+| application | converts | first screen | play | not done / noted missing |
+|---|---|---|---|---|
+| sudoku | yes | ok | cell and button input | menus |
+| chess | yes | ok | a move and the reply | FMSetFont, 045a |
+| janggi | yes | menu | start shows the board; menu remains drawn over it | SetPatternFill, DrawVert |
+| freecell | yes | ok | new game deals | FMSetFont; card moves untried |
+| sachunsung | yes | ok (greys) | tiles appear; matching untried | InvRec |
+| vexed | yes | ok, bottom buttons clipped | one block move | FMSetFont |
+| omok | yes | ok | stones are placed | CheckBoxSelectOn, SetPatternFill |
+| alba | yes | ok | game screen is garbled | FMSetFont, strx_printv |
+| clock | yes | shows, no date or time | untried | database and date calls |
+| pharaoh | yes | only the bottom buttons | untried | SoundOff |
+| godori | yes | panics | - | writes the screen address register |
+| bluemarble | no | - | - | program over 64 KB |
 
-A tenth, bluemarble, is too large to convert (the program is over 64 KB).
+## Screen switching and time
+
+`ChangeWindow` sends pictures and filled rectangles to the application's 4 bit
+buffer; lines, shapes and text are not drawn there. The units of
+`RefTimeRead` (milliseconds) and `RefFineTimeRead` (microseconds) are
+assumptions, the SDK headers do not say.
 
 ## Saved state and diagnostics
 
