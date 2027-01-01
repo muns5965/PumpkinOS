@@ -400,6 +400,30 @@ static void draw_scrollbar(const u8 *o) {
   }
 }
 
+/* Arrow buttons whose picture is one of the system's (DEFBMP_... in the SDK),
+ * which the application does not carry: a triangle, framed for 147 and 148. */
+static int system_arrow(const Comp *p, u16 id) {
+  s16 w = p->right - p->left + 1, h = p->bottom - p->top + 1;
+  s16 cx = p->left + w / 2, cy = p->top + h / 2, i;
+  s16 n = (w < h ? w : h) / 2 - 2;
+  int dir;
+  if (id == 100 || id == 120 || id == 138 || id == 147) dir = 0;        /* left */
+  else if (id == 101 || id == 121 || id == 139 || id == 148) dir = 1;   /* right */
+  else if (id == 102 || id == 141) dir = 2;                             /* up */
+  else if (id == 103 || id == 142) dir = 3;                             /* down */
+  else return 0;
+  if (n < 2) n = 2;
+  for (i = 0; i <= n; i++) {    /* from the tip to the base */
+    s16 at = i - n / 2;
+    if (dir == 0) WinDrawLine(cx + at, cy - i, cx + at, cy + i);
+    else if (dir == 1) WinDrawLine(cx - at, cy - i, cx - at, cy + i);
+    else if (dir == 2) WinDrawLine(cx - i, cy + at, cx + i, cy + at);
+    else WinDrawLine(cx - i, cy - at, cx + i, cy - at);
+  }
+  if (id == 147 || id == 148) frame(p->left, p->top, p->right, p->bottom);
+  return 1;
+}
+
 static void draw(Ctx *c, u16 i) {
   Comp *p = &c->comp[i];
   u8 *o = c->obj[i];
@@ -409,7 +433,8 @@ static void draw(Ctx *c, u16 i) {
   y = p->top + (p->bottom - p->top + 1 - 11) / 2;
   if (!(c->laying && p->type == LABELC))
     erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
-  if (put_picture(p, c->picture[i])) {
+  if (put_picture(p, c->picture[i]) ||
+      (p->type == BUTTONC && system_arrow(p, c->picture[i]))) {
     if (i + 1 == c->selected) invert_inside(p);
     return;
   }
