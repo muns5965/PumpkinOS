@@ -34,7 +34,7 @@ def main(code_path, cvx_path, prc_path):
         die('too large program')
 
     # resource directory: 4 zero bytes, then {kind, id, size, offset, 0}
-    forms = []
+    forms, pictures = [], []
     at = 4
     while at + 16 <= len(res):
         kind, ident, size, off = struct.unpack_from('>HHII', res, at)
@@ -42,6 +42,8 @@ def main(code_path, cvx_path, prc_path):
             break
         if kind == 50:
             forms.append((ident, res[off:off + size]))
+        if kind == 55:
+            pictures.append((ident, res[off:off + size]))
         at += 16
     if not forms:
         die('no form resource')
@@ -55,6 +57,7 @@ def main(code_path, cvx_path, prc_path):
                (b'tAIN', 1000, title + b'\0'),
                (b'CVXm', 1000, meta), (b'CVXt', 1000, d[start:start + text + data]),
                (b'CVXr', 1000, relocs)] + [(b'CVXf', i, blob) for i, blob in forms]
+    entries += [(b'CVXb', i, blob) for i, blob in pictures]
     head = title.ljust(32, b'\0') + struct.pack('>HHIIIIII4s4sIIH', 1, 1, 0, 0, 0, 0, 0, 0,
                                                b'appl', creator, 0, 0, len(entries))
     off = 78 + 10 * len(entries) + 2

@@ -73,6 +73,7 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define POPUPTRIGGERC 2
 #define PUSHBUTTONC 5
 #define LABELC 11
+#define CANVASC 12
 
 #define MAXCOMP 112
 #define QUEUE 8
@@ -106,6 +107,7 @@ typedef struct {
   const char *const *items;
   u16 nitems, preset;
   Comp comp[MAXCOMP];
+  u16 picture[MAXCOMP];         /* picture resource of a component, or 0 */
   struct { u32 due, period; u8 active, periodic; } timer[TIMERS];
   u32 app_id;
   const char *name;
@@ -153,12 +155,39 @@ static void invert_inside(const Comp *p) {
 
 static int is_cell(const Comp *p) { return p->type == PUSHBUTTONC; }
 
+static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int invert);
+
+/* A picture resource: width and height at 8 and 10, from byte 24 on one bit a
+ * pixel, rows following each other as in PutRec. It is centred on the component. */
+static int put_picture(const Comp *p, u16 id) {
+  void *handle = id ? DmGet1Resource(0x43565862UL /* CVXb */, id) : 0;
+  const u8 *f;
+  u16 w, h;
+  if (!handle) return 0;
+  f = MemHandleLock(handle);
+  w = be16(f + 8);
+  h = be16(f + 10);
+  if (!w || w > 160 || !h || h > 160 ||
+      (u32)w * h > (u32)(MemPtrSize((void *)f) - 24) << 3) {
+    MemHandleUnlock(handle);
+    return 0;
+  }
+  put_rec(f + 24, p->left + (s16)(p->right - p->left + 1 - w) / 2,
+          p->top + (s16)(p->bottom - p->top + 1 - h) / 2, w, h, w, 0);
+  MemHandleUnlock(handle);
+  return 1;
+}
+
 static void draw(Ctx *c, u16 i) {
   Comp *p = &c->comp[i];
   s16 y;
   if (!p->visible || p->type == 0) return;
   y = p->top + (p->bottom - p->top + 1 - 11) / 2;
   erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
+  if (put_picture(p, c->picture[i])) {
+    if (i + 1 == c->selected) invert_inside(p);
+    return;
+  }
   if (p->type == LABELC) {
     text(p->label, p->left, p->right, p->top + 1, 0);
     return;
@@ -206,11 +235,13 @@ static void load_form(Ctx *c) {
     p->visible = r[8];
     p->popup = 0;
     p->border = 0;
+    c->picture[i] = p->type == CANVASC ? be16(r + 16) : 0;
     if (p->type == LABELC) {
       label = be32(r + 16);
     } else if (p->type == BUTTONC || p->type == POPUPTRIGGERC || p->type == PUSHBUTTONC) {
       p->border = r[16];
       label = be32(r + 20);
+      if (p->type == BUTTONC) c->picture[i] = be16(r + 24);
       p->popup = be16(r + 26);
     }
     p->label = label ? (const char *)f + label : 0;
@@ -403,10 +434,10 @@ static Comp *component(Ctx *c, u32 handle) {
 }
 
 /* PutRec: one bit a pixel, and the rows follow each other without any padding
- * to a byte. It becomes a version 0 Palm bitmap, whose rows are words. */
-static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, int invert) {
+ * to a byte (the stride is then the width). It becomes a version 0 Palm bitmap, whose rows are words. */
+static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int invert) {
   u16 row_bytes, size, i, j;
-  u32 bit = 0;
+  u16 bit, line = 0;
   u8 *b, *row;
   if (!src || !w || !h || w > 160 || h > 160) return;
   row_bytes = (u16)((w + 15) / 16 * 2);
@@ -418,8 +449,8 @@ static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, int invert) {
   ((u16 *)b)[1] = h;
   ((u16 *)b)[2] = row_bytes;
   row = b + 16;
-  for (j = 0; j < h; j++, row += row_bytes) {
-    for (i = 0; i < w; i++, bit++) {
+  for (j = 0; j < h; j++, row += row_bytes, line += stride) {
+    for (i = 0, bit = line; i < w; i++, bit++) {
       int on = (src[bit >> 3] >> (7 - (u16)(bit & 7))) & 1;
       if (on != invert) row[i >> 3] |= (u8)(0x80 >> (i & 7));
     }
@@ -858,6 +889,10 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0519: /* sLfree */
       if (a[0]) MemPtrFree((void *)a[0]);
       return 0;
+    case 0x035c: /* ComponentDraw(component) */
+      p = component(c, a[0]);
+      if (p) draw(c, (u16)(p - c->comp));
+      return 0;
     case 0x035b: /* LabelSetLabel(component, text, draw) */
       p = component(c, a[0]);
       if (p) {
@@ -869,7 +904,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       box((u16)a[0], 0, 0, 160, 160);
       return 0;
     case 0x0409: /* PutRec(bitmap, x, y, width, height, style, invert) */
-      put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] != 0);
+      put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], (u16)a[6] != 0);
       return 0;
     case 0x040c: /* ClearRec(grey, x, y, width, height, style) */
       box((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
@@ -939,7 +974,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if ((u16)a[6] == 2) {     /* 16 greys */
         put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
       } else {                  /* 1 bit */
-        put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0);
+        put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], 0);
       }
       return 0;
     case 0x0449: /* SaveImage(picture, x, y, width, height, type) */
@@ -1021,6 +1056,10 @@ static void run(void) {
     FrmSetActiveForm(palm_form);
     FrmDrawForm(palm_form);
   }
+  /* A CellVic program stays in memory, so what it sets up when it is installed
+   * (some do their first level there) is there at every later start. Here the
+   * program is loaded anew each time: AppMain(REQ_INITDB, 0) comes first. */
+  ((s32 (*)(s32, s32))image)(3, 0);
   ((s32 (*)(s32, s32))image)(0, 0);     /* AppMain(NORMAL_START, 0) */
   if (palm_form) FrmDeleteForm(palm_form);
   MemPtrFree(image);
