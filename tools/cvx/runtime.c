@@ -153,7 +153,7 @@ typedef struct {
   u16 fill;                     /* SetPatternFill: rectangles are filled */
   u16 back, border, space;      /* and what SetPatternFill4 says with it */
   u16 window_w, window_h;
-  /* Colours for chosen 17x17 pictures (CVXp: count, then checksum, r, g, b, 0):
+  /* Colours for chosen 17x17 pictures (CVXp: count, then for each a checksum and 16 r, g, b):
    * a palette index for every picture and grey, and for the one buffer they
    * are drawn to, which of them each pixel came from. */
   const u8 *colors;
@@ -1480,33 +1480,27 @@ static u8 color_of(Ctx *c, const u8 *src, u16 w, u16 h) {
   for (k = 0; k < 145; k++) q = (u16)((q << 1 | q >> 15) + src[k]);
   n = be16(c->colors);
   for (k = 0; k < n && k < 7; k++)
-    if (be16(c->colors + 2 + k * 6) == q) return (u8)(k + 1);
+    if (be16(c->colors + 2 + k * 50) == q) return (u8)(k + 1);
   return 0;
 }
 
-/* greys times the colour; white stays white, row 0 is plain grey */
+/* a colour for each grey of each picture; row 0 is plain grey */
 static void load_colors(Ctx *c) {
-  u16 k, v, j, n;
+  u16 k, v, n;
   RGBColor rgb;
   c->colors = resource(0x43565870UL /* CVXp */, 1000);
   if (!c->colors) return;
   n = be16(c->colors);
   for (k = 0; k < 8; k++)
     for (v = 0; v < 16; v++) {
-      u8 part[3];
-      u16 light = (u16)(255 - v * 17);
-      u16 lift = (u16)(light + (light >> 1));   /* dark pictures stay readable */
-      if (lift > 255) lift = 255;
-      for (j = 0; j < 3; j++) {
-        u16 base = k && k <= n ? c->colors[2 + (k - 1) * 6 + 2 + j] : 255;
-        u16 x = k && k <= n ? (u16)((u16)(lift * base) / 255) : light;
-        if (v == 0) x = 255;
-        part[j] = (u8)x;
-      }
       rgb.index = 0;
-      rgb.r = part[0];
-      rgb.g = part[1];
-      rgb.b = part[2];
+      rgb.r = rgb.g = rgb.b = (u8)(255 - v * 17);
+      if (k && k <= n) {
+        const u8 *p = c->colors + 2 + (k - 1) * 50 + 2 + v * 3;
+        rgb.r = p[0];
+        rgb.g = p[1];
+        rgb.b = p[2];
+      }
       c->ramp[k][v] = (u8)WinRGBToIndex(&rgb);
     }
 }

@@ -1,7 +1,8 @@
-5134  90 230 90    # hexagon: green
-12662 90 220 255   # diamond: sky blue
-15828 90 130 255   # square: blue
-27977 255 90 90    # barrel: red
-38878 255 225 40   # circle: yellow
-45666 220 110 255  # rhombus: purple
-44015 255 160 40   # triangle: orange
+# checksum of a 17x17 picture, then the colour (rrggbb) of each grey 0 (white) .. 15 (black)
+5134 ffffff fe85cb fe85cb fe85cb fe85cb fa53b6 fd71c2 fc57b5 eb2991 eb2991 eb2991 eb2991 070204 070204 070204 000000  # hexagon
+12662 ffffff 96fbfc 65fbfd 59f9fd 10f6fb 0af3f9 06f2f8 03e2f1 00c3d3 02b5c8 0098a8 007684 083033 01272d 01090a 000000  # diamond
+15828 ffffff 028e2c 028e2c 028e2c 028e2c 028e2c 028e2c 028e2c 02d45d 01db54 02b946 019533 024f13 014b11 000a02 000000  # square
+27977 ffffff f77c84 f77c84 f77c84 fd6a6d fd6a6d fc4b53 f83741 f51727 d91222 be0d1b b70b18 b70b18 4e0206 3b0203 000000  # barrel
+38878 ffffff fef311 fbe605 f8d604 eec402 e6b902 ba8c00 d3ab01 957200 634a00 6c5000 4f3800 6a4800 0c0700 090704 000000  # circle
+45666 ffffff ae68fa ae68fa ae68fa ae68fa ae68fa ae68fa a65af9 a052f8 7f2bce 7f2bce 641eab 2e094a 2f084a 070606 000000  # rhombus
+44015 ffffff fdcd22 fdcd22 fdcd22 fdcd22 fdbd0a fcb609 fa9c06 f69e04 d27701 b86201 e97d01 653200 261300 060503 000000  # triangle

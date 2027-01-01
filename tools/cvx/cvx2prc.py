@@ -69,12 +69,14 @@ def main(code_path, cvx_path, prc_path):
                 for i, at in enumerate(range(0, len(image), 0x8000))]
     entries += [(b'CVXb', i, blob) for i, blob in pictures]
     entries += [(b'CVXn', i, blob) for i, blob in menus]
-    # optional colours: lines of "checksum red green blue" for 17x17 pictures
+    # optional colours: lines of a checksum and 16 rrggbb for 17x17 pictures
     if os.environ.get('CVX_COLORS'):
-        rows = [[int(v) for v in line.split('#')[0].split()]
+        rows = [line.split('#')[0].split()
                 for line in open(os.environ['CVX_COLORS']) if line.split('#')[0].strip()][:7]
+        assert all(len(r) == 17 for r in rows), 'colours: a checksum and 16 rrggbb'
         entries.append((b'CVXp', 1000, struct.pack('>H', len(rows))
-                        + b''.join(struct.pack('>HBBBB', *r, 0) for r in rows)))
+                        + b''.join(struct.pack('>H', int(r[0])) + bytes.fromhex(''.join(r[1:]))
+                                   for r in rows)))
     head = title.ljust(32, b'\0') + struct.pack('>HHIIIIII4s4sIIH', 1, 1, 0, 0, 0, 0, 0, 0,
                                                b'appl', creator, 0, 0, len(entries))
     off = 78 + 10 * len(entries) + 2
