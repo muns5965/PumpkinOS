@@ -566,6 +566,7 @@ static void title_icon(Ctx *c) {
 }
 
 static void color_areas(Ctx *c);
+static void select_one(Ctx *c, u16 i);
 
 static void draw_all(Ctx *c) {
   u16 i;
@@ -1381,6 +1382,7 @@ static int event_get(Ctx *c, CvEvent *out) {
           scroll_tap(c, o, c->comp[i - 1].id, e.y);
         } else {
           if (type == CHECKBOXC) o[10] = !o[10];
+          if (type == PUSHBUTTONC || type == RADIOBUTTONC) { o[10] = 1; select_one(c, i - 1); }
           if (type == FIELDEDITC) focus(c, i);
           post(c, COMPONENTSELECTEVENT, c->comp[i - 1].id, (u16)(e.x << 8 | e.y));
         }
@@ -1401,6 +1403,24 @@ static Comp *component(Ctx *c, u32 handle) {
   for (i = 0; i < c->count; i++)
     if ((u32)c->obj[i] == handle) return &c->comp[i];
   return 0;
+}
+
+static void draw(Ctx *c, u16 i);
+
+/* Push and radio buttons with the same group (number at 28) are one choice:
+ * selecting component i takes the others out. */
+static void select_one(Ctx *c, u16 i) {
+  u16 j, type = c->comp[i].type, group;
+  if (type != PUSHBUTTONC && type != RADIOBUTTONC) return;
+  group = be16(c->obj[i] + 28);
+  if (!group) return;
+  for (j = 0; j < c->count; j++) {
+    if (j == i || c->comp[j].type != type || be16(c->obj[j] + 28) != group) continue;
+    if (c->selected == j + 1) c->selected = 0;
+    else if (!c->obj[j][10]) continue;
+    c->obj[j][10] = 0;
+    draw(c, j);
+  }
 }
 
 static u16 index_of(Ctx *c, u32 id) {   /* component index + 1 */
@@ -2258,10 +2278,18 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return p ? c->obj[p - c->comp][8] : 0;
     case 0x0339: /* CheckBoxSelectOn */
     case 0x033a: /* CheckBoxSelectOff */
+    case 0x032c: /* RadioButtonSelectOn */
+    case 0x032d: /* RadioButtonSelectOff */
     case 0x0332: /* PushButtonSelectOn */
+    case 0x0333: /* PushButtonSelectOff */
       p = component(c, a[0]);
       if (p) {
-        c->obj[p - c->comp][10] = sel != 0x033a;
+        {
+          int on = sel != 0x033a && sel != 0x032d && sel != 0x0333;
+          c->obj[p - c->comp][10] = on;
+          if (!on && c->selected == (u16)(p - c->comp) + 1) c->selected = 0;
+          if (on) select_one(c, (u16)(p - c->comp));
+        }
         draw(c, (u16)(p - c->comp));
       }
       return 0;
@@ -2349,6 +2377,12 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x035c: /* ComponentDraw(component) */
       p = component(c, a[0]);
       if (p) draw(c, (u16)(p - c->comp));
+      return 0;
+    case 0x0649: /* strx_printv(&length, out, size, format, va_list) */
+      {
+        u16 n = format((char *)a[1], a[2], (const char *)a[3], (const u32 *)a[4]);
+        if (a[0]) *(u32 *)a[0] = n;
+      }
       return 0;
     case 0x035b: /* LabelSetLabel(component, text, draw) */
       p = component(c, a[0]);
