@@ -46,6 +46,7 @@ enum {
   EMPTY_FIELD = -1051, NO_MORE = -1053, NO_MEMORY = -1060, FAIL = -1070
 };
 enum { INT2, INT4, STRING, BLOB };
+#define OK_MATCH 1
 
 #define KIND_TABLE 1
 #define KIND_REC 2
@@ -449,7 +450,8 @@ static int contains(const u8 *text, u16 len, const u8 *part, u16 n) {
   return 0;
 }
 
-/* FieldData of a search: strings match a part, numbers the whole */
+/* FieldData of a search: strings match a part, numbers the whole. "one" 2 is
+ * an index search: the key field, whole. */
 static int matches(const u8 *r, const u8 *fd, int one) {
   const u8 *p = r + REC_HEAD;
   u16 i, type = (u16)w32(fd + 2), len = 0;
@@ -461,7 +463,13 @@ static int matches(const u8 *r, const u8 *fd, int one) {
   }
   for (i = 0; i < r[9]; i++, p += 4 + field_room(w16(p + 2))) {
     if (one && p[0] != fd[0]) continue;
-    if (want) {
+    if (want && one == 2) {     /* a 0 follows what is stored */
+      u16 k;
+      if (p[1] != STRING && p[1] != BLOB) continue;
+      for (k = 0; k < len && k < w16(p + 2) && p[4 + k] == want[k]; k++)
+        ;
+      if (k == len && !p[4 + k]) return 1;
+    } else if (want) {
       if ((p[1] == STRING || p[1] == BLOB) && contains(p + 4, w16(p + 2), want, len)) return 1;
     } else if (type == INT2) {
       if (p[1] == INT2 && w16(p + 4) == w16(fd + 10)) return 1;
@@ -519,18 +527,23 @@ static int open_scan(CvDb *d, u16 table, u8 cat, u32 index, s32 offset, u32 orde
   const u8 *t = find_table(d, table, 0);
   CvScan *s = 0;
   u16 i;
-  u8 key = 0;
+  u8 key = 0, wanted[14];
   int err;
   if (scan) *scan = 0xffffffffUL;
   if (!t) return BAD_TABLE;
   if (cat != ALL && !find_cat(t, cat)) return BAD_CAT;
   if (index && t[1] != 0xff) key = t[1];
+  if (one == 2) {               /* the value looked for is the key's */
+    MemMove(wanted, search, 14);
+    wanted[0] = key;
+    search = wanted;
+  }
   for (i = 0; i < CVDB_SCANS; i++)
     if (!d->scan[i].used) { s = &d->scan[i]; break; }
   if (!s || !scan) return TOO_MANY_SCANS;
   err = collect(d, table, cat, key, order != 0, search, one, &s->ids, &s->n, &s->max);
   if (err) return err;
-  s->used = 1;
+  s->used = one == 2 ? 2 : 1;   /* 2: looking for a key */
   s->table = table;
   s->index = (u8)index;
   s->order = (u8)order;
@@ -918,6 +931,8 @@ static int call(CvDb *d, u16 sel, u32 *a) {
     case 0x0626: /* DBMOpenSeqScanCategory(table, category, index, offset, order, &scan) */
     case 0x0625: /* DBMOpenSearchScanTable(table, flag, data, &scan) */
     case 0x0624: /* DBMOpenSearchScanCategory(table, category, flag, data, &scan) */
+    case 0x0623: /* DBMOpenIndexScanTable(table, index, key, &scan) */
+    case 0x0509: /* DBMOpenIndexScanCategory(table, category, index, key, &scan) */
     case 0x0622: { /* DBMOpenCompSeqScanTable(table, &scan) */
       u32 *scan;
       u8 cat = ALL;
@@ -937,6 +952,15 @@ static int call(CvDb *d, u16 sel, u32 *a) {
         scan = (u32 *)a[4];
         cat = (u8)a[1];
         err = open_scan(d, (u16)a[0], cat, 0, 0, 0, (const u8 *)a[3], a[2] != 0, scan);
+      } else if (sel == 0x0623) {
+        if (!a[2]) return FAIL;
+        scan = (u32 *)a[3];
+        err = open_scan(d, (u16)a[0], cat, a[1], 0, 0, (const u8 *)a[2], 2, scan);
+      } else if (sel == 0x0509) {
+        if (!a[3]) return FAIL;
+        scan = (u32 *)a[4];
+        cat = (u8)a[1];
+        err = open_scan(d, (u16)a[0], cat, a[2], 0, 0, (const u8 *)a[3], 2, scan);
       } else {
         scan = (u32 *)a[1];
         err = open_scan(d, (u16)a[0], cat, 0, 0, 0, 0, 0, scan);
@@ -960,13 +984,17 @@ static int call(CvDb *d, u16 sel, u32 *a) {
       if (a[1]) *(u32 *)a[1] = n;
       return OK;
     case 0x061f: /* DBMGetNextRecordId(scan, &record, &nfields, info) */
-      return step(d, s, 1, (u32 *)a[1], (u32 *)a[2], (u8 *)a[3]);
+      err = step(d, s, 1, (u32 *)a[1], (u32 *)a[2], (u8 *)a[3]);
+      break;
     case 0x0621: /* DBMGetPrevRecordId(...) */
-      return step(d, s, -1, (u32 *)a[1], (u32 *)a[2], (u8 *)a[3]);
+      err = step(d, s, -1, (u32 *)a[1], (u32 *)a[2], (u8 *)a[3]);
+      break;
     case 0x0658: /* DBMGetNextRecordIdWithJump(scan, jumps, ...): 1 is the next one */
-      return step(d, s, a[1] ? (s32)a[1] : 1, (u32 *)a[2], (u32 *)a[3], (u8 *)a[4]);
+      err = step(d, s, a[1] ? (s32)a[1] : 1, (u32 *)a[2], (u32 *)a[3], (u8 *)a[4]);
+      break;
     case 0x0657: /* DBMGetPrevRecordIdWithJump */
-      return step(d, s, a[1] ? -(s32)a[1] : -1, (u32 *)a[2], (u32 *)a[3], (u8 *)a[4]);
+      err = step(d, s, a[1] ? -(s32)a[1] : -1, (u32 *)a[2], (u32 *)a[3], (u8 *)a[4]);
+      break;
     case 0x0727: /* DBMGetRecFieldInfo(scan, record, &nfields, info) */
       r = find_rec(d, s->table, a[1], 0, 0);
       if (!r) return BAD_REC;
@@ -1040,8 +1068,12 @@ static int call(CvDb *d, u16 sel, u32 *a) {
       s->n = 0;
       s->cur = -1;
       return OK;
+    default:
+      return FAIL;
   }
-  return FAIL;
+  /* after a step: a program which looked for a key expects to be told that
+   * the record is the one (DBM_OK_MATCH) */
+  return err == OK && s->used == 2 ? OK_MATCH : err;
 }
 
 /* every DBM selector of the SDK; the ones not handled above report failure */
@@ -1054,7 +1086,9 @@ static int is_dbm(u16 sel) {
 
 static int is_there(u16 sel) {
   switch (sel) {
+    case 0x0509:
     case 0x0533:
+    case 0x0623:
     case 0x0548:
     case 0x0554:
     case 0x0604:

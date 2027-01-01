@@ -829,6 +829,37 @@ static void popup(Ctx *c) {
 }
 
 /* Returns the id of the button: OK 241, cancel 242, yes 243, no 244. */
+/* GRDrawSimpleMsgBox(region, text) and the "Variable" one, whose region gives
+ * the place and width: a box of text which is only drawn, the program goes on.
+ * The variable box is as tall as the text. */
+static void note_box(const u8 *r, const char *msg, int fit) {
+  s16 left = r[0], top = r[1], right = r[2], bottom = r[3], row;
+  s16 width = right - left - 7;
+  const char *m = msg;
+  u16 lines = 0;
+  if (!msg || width < 16) return;
+  while (*m && lines < 12) {
+    u16 n = FntWordWrap(m, width);
+    if (!n) break;
+    m += n;
+    lines++;
+  }
+  if (fit || bottom < top + (s16)(lines * LINE) + 5) bottom = top + (s16)(lines * LINE) + 5;
+  if (bottom > 159) {
+    top -= bottom - 159;
+    bottom = 159;
+    if (top < 0) top = 0;
+  }
+  erase(left, top, right - left + 1, bottom - top + 1);
+  frame(left, top, right, bottom);
+  for (row = top + 3; lines; lines--, row += LINE) {
+    u16 n = FntWordWrap(msg, width), len = n;
+    while (len && (msg[len - 1] == '\n' || msg[len - 1] == ' ')) len--;
+    WinDrawChars(msg, len, left + 4, row);
+    msg += n;
+  }
+}
+
 static u16 message(Ctx *c, const char *caption, const char *msg, u16 flags) {
   s16 x, y, row, top, height, by;
   u16 two = flags & 12 ? 1 : flags & 2 ? 1 : 0, yes = flags & 12, lines = 0, k, id;
@@ -2350,6 +2381,10 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (a[1]) *(u16 *)a[1] = (u16)(a[0] >> 16);
       if (a[2]) *(u16 *)a[2] = (u8)(a[0] >> 8);
       if (a[3]) *(u16 *)a[3] = (u8)a[0];
+      return 0;
+    case 0x0659: /* GRDrawSimpleMsgBox(region, text) */
+    case 0x065d: /* GRDrawSimpleVariableMsgBox(region, text, flag) */
+      if (a[0]) note_box((const u8 *)a[0], (const char *)a[1], sel == 0x065d);
       return 0;
     case 0x0316: /* MsgBoxDo(kind, caption, message, buttons): */
       return message(c, (const char *)a[1], (const char *)a[2], (u16)a[3]);
