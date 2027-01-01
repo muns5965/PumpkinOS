@@ -79,6 +79,12 @@ git checkout korean-cp949
 
 PC(Linux, Windows)용 빌드는 [원본 설명](docs/README_original.md#building)을 참고하세요.
 
+## 셀빅 앱 지원 (시험)
+
+한국 PDA 운영체제 셀빅의 앱(CVX)을 팜 앱으로 바꿔 실행하는 기능을 [`cellvic-proto`](https://github.com/muns5965/PumpkinOS/tree/cellvic-proto) 브랜치에서 개발하고 있습니다. `main`에는 아직 들어 있지 않고, 모든 앱이 동작하지는 않습니다.
+
+- [앱별 호환성 및 지원되지 않는 기능](https://github.com/muns5965/PumpkinOS/blob/cellvic-proto/tools/cvx/README.md#앱별-호환성)
+
 ## 라이선스
 
 GPL v3입니다. 구성 요소와 글꼴(SIL OFL 1.1)의 라이선스는 [licenses/](https://github.com/muns5965/PumpkinOS/tree/korean-cp949/licenses)에 있습니다.
