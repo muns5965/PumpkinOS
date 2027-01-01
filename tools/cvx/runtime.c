@@ -1912,7 +1912,7 @@ static void line(u16 grey, s16 x1, s16 y1, s16 x2, s16 y2) {
 
 /* An outline: for each row the widest x inside the ellipse, joined to the
  * row before so that there are no gaps. Only 16 x 16 bit multiplications. */
-static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry) {
+static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry, u16 filled) {
   s16 dy, x, prev = -1;
   u32 limit;
   if (rx > 120 || ry > 120) return;
@@ -1920,7 +1920,7 @@ static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry) {
   for (dy = (s16)ry; dy >= 0; dy--) {
     x = (s16)rx;
     while (x > 0 && mul(x * x, ry * ry) + mul(dy * dy, rx * rx) > limit) x--;
-    if (prev < 0) {
+    if (prev < 0 || filled) {    /* a whole row: the ends, or all when filled */
       line(grey, cx - x, cy - dy, cx + x, cy - dy);
       line(grey, cx - x, cy + dy, cx + x, cy + dy);
     } else {
@@ -2556,10 +2556,10 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       line((u16)a[0], (s16)a[3], (s16)a[2], (s16)a[3], (s16)a[4]);
       return 0;
     case 0x0415: /* DrawCircle(grey, x, y, radius, style) */
-      ellipse((u16)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[3]);
+      ellipse((u16)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[3], c->fill);
       return 0;
     case 0x0416: /* DrawEllipse(grey, x, y, x radius, y radius, style) */
-      ellipse((u16)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
+      ellipse((u16)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], c->fill);
       return 0;
     case 0x0601: /* EventGet */
       return event_get(c, (CvEvent *)a[0]);
@@ -2580,6 +2580,16 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
           put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
       } else {                  /* 1 bit */
         put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], 0);
+      }
+      return 0;
+    case 0x040a: /* SaveRec(bitmap, x, y, width, height, invert): one bit a
+                  * dot, rows following each other as PutRec reads them */
+      save_image((u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0);
+      if ((u16)a[5] == 0) {
+        keep_dots(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0);
+      } else if (a[0] && (u16)a[3] <= 160 && (u16)a[4] <= 160) {
+        u16 k, n = (u16)((mul((u16)a[3], (u16)a[4]) + 7) >> 3);
+        for (k = 0; k < n; k++) ((u8 *)a[0])[k] ^= 0xff;
       }
       return 0;
     case 0x0449: /* SaveImage(picture, x, y, width, height, type) */
