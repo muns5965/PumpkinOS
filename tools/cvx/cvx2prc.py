@@ -1,32 +1,37 @@
 #!/usr/bin/env python3
-"""Wraps a CellVic application (.cvx, "SDK1") and the runtime into a Palm PRC.
+"""Wraps a CellVic application (.cvx) and the runtime into a Palm PRC.
 
     python3 cvx2prc.py runtime.bin app.cvx app.prc
 """
 import struct
 import sys
 
-BOOT = 0x170          # the loader which CellVic's gencvx puts before the program
-A_OUT = BOOT + 0x250  # a.out header of the program (OMAGIC), text follows it
-
-
 def die(msg):
     sys.exit('cvx2prc: ' + msg)
+
+
+def program(d):
+    """Finds the a.out header (OMAGIC). A loader of a length which varies comes
+    before it; the file header at 0x14 says where the resources start, which is
+    right after the program and its relocations."""
+    if len(d) < 0x40:
+        die('not a CellVic application')
+    res_at = struct.unpack_from('>I', d, 0x14)[0]
+    for at in range(0x40, min(len(d) - 32, 0x1000), 2):
+        magic, text, data, bss, _, entry, trsize, drsize = struct.unpack_from('>8I', d, at)
+        if magic == 0x20107 and not entry and at + 32 + text + data + trsize + drsize == res_at:
+            return at + 32, text, data, bss, trsize, drsize
+    die('no program found: not a CellVic application')
 
 
 def main(code_path, cvx_path, prc_path):
     code = open(code_path, 'rb').read()
     d = open(cvx_path, 'rb').read()
-    if d[:4] != b'SDK1' or len(d) < A_OUT + 32:
-        die('not an SDK1 CellVic application')
-    magic, text, data, bss, _, entry, trsize, drsize = struct.unpack_from('>8I', d, A_OUT)
-    if magic & 0xffff != 0o407 or entry:
-        die('unexpected program header')
-    start = A_OUT + 32
+    start, text, data, bss, trsize, drsize = program(d)
     relocs = d[start + text + data: start + text + data + trsize + drsize]
     res = d[start + text + data + trsize + drsize:]
-    if len(relocs) != trsize + drsize or text + data > 0xfff0:
-        die('truncated or too large program')
+    if text + data > 0xfff0:
+        die('too large program')
 
     # resource directory: 4 zero bytes, then {kind, id, size, offset, 0}
     forms = []
