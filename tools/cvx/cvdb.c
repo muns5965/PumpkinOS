@@ -1104,7 +1104,9 @@ static int call(CvDb *d, u16 sel, u32 *a) {
           if (size < len) len = (u16)size;
           if (len) MemMove((void *)a[5], f + 4, len);
           /* added in 32 bits: -mshort would do pointer + len in 16 */
-          if (size > len) *(char *)(a[5] + len) = 0;
+          /* a program asks for a text with the length it read for the field
+           * and expects the end to be put after that */
+          if (size > len || (f[1] == STRING && size == len)) *(char *)(a[5] + len) = 0;
         }
       }
       return OK;
