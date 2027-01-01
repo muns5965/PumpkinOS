@@ -31,7 +31,7 @@ Twenty-one applications, desktop build of PumpkinOS only (not tried on a phone).
 | vexed | yes | ok, with the button pictures | one block move | FMSetFont |
 | omok | yes | ok | stones are placed | CheckBoxSelectOn, SetPatternFill |
 | alba | yes | title and board in greys | play untried | FMSetFont, strx_printv |
-| clock | yes | time, calendar and lunar date; calendar crowded (no small font) | untried | FMSetFont; words of another program's tables are not seen |
+| clock | yes | time, calendar and lunar date | untried | FMSetFont; words of another program's tables are not seen |
 | pharaoh | yes | board, walls and buttons; level and move count missing | untried | SoundOff, AlarmSoundOn |
 | godori | yes | panics | - | writes the screen address register |
 | bluemarble | no | - | - | program over 64 KB |
@@ -68,6 +68,15 @@ buffer; lines, shapes and text are not drawn there. The units of
 assumptions, the SDK headers do not say.
 
 ## Databases
+
+- `MemoDB`, built into the device, is made empty (text and date, both strings)
+  when a program first asks for it, in that program's own database; programs do
+  not share it.
+- The database is closed after every change. PumpkinOS saves the next record
+  number only at close; without this, a program ended by the system could lose a
+  record to a new one at the next start.
+- `FMSetFont(0)` selects a small 3x5 font of our own (ASCII, small letters shown
+  as capitals). Other font numbers use the system font.
 
 `cvdb.c` keeps the DBM calls in one Palm database for each application
 (`CvDB_` and its id), so tables, categories and records last. The format has a

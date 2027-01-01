@@ -100,6 +100,9 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define LABELC 11
 #define CANVASC 12
 #define TABLEC 14
+#define LISTC 15
+#define TEXTFIELDC 16
+#define LISTSELECTEVENT 59
 #define DBOXCLOSEEVENT 27
 #define SCROLLBAREVENT 35
 #define TABLESELECTEVENT 38
@@ -189,6 +192,7 @@ typedef struct {
   Level *level[LEVELS];
   struct { u32 due, period; u8 active, periodic; } timer[TIMERS];
   u32 app_id;
+  u8 small;                      /* FMSetFont(0): the small font */
   const char *name;
   u16 nmissing, missing[MISSING];
 } Ctx;
@@ -252,6 +256,81 @@ static void chars(const char *s, s16 len, s16 x, s16 y) {
     }
     i++;
   }
+}
+
+/* Font 0 of the device is a small one for figures and capitals. Ours is 3 by 5
+ * dots in a space of 4, drawn here; one row of a glyph is 3 bits. Small letters
+ * are shown as capitals; Korean stays in the usual font. */
+static const u16 tiny[64] = {   /* from ' ' to '_' */
+  000000, 022202, 055000, 057575, 036736, 051245, 025256, 022000,
+  012221, 042224, 052725, 002720, 000024, 000700, 000002, 011244,
+  075557, 026227, 071747, 071317, 055711, 074717, 074757, 071111,
+  075757, 075717, 002020, 002024, 012421, 007070, 042124, 071202,
+  075547, 025755, 065656, 034443, 065556, 074647, 074644, 034553,
+  055755, 072227, 011152, 055655, 044447, 057755, 065555, 025552,
+  065644, 025563, 065655, 034216, 072222, 055557, 055552, 055775,
+  055255, 055222, 071247, 064446, 044211, 031113, 025000, 000007 };
+
+static void tiny_char(u8 ch, s16 x, s16 y) {
+  u16 bits, i, k;
+  if (ch >= 'a' && ch <= 'z') ch -= 32;
+  if (ch < ' ' || ch > '_') return;
+  bits = tiny[ch - ' '];
+  y += 2;                       /* on the line of the usual font */
+  for (i = 0; i < 5; i++)
+    for (k = 0; k < 3; k++)
+      if (bits & (1 << (14 - 3 * i - k)))
+        WinDrawLine(x + k, y + i, x + k, y + i);
+}
+
+static s16 width_in(const Ctx *c, const char *s, s16 len) {
+  s16 i, w = 0;
+  if (!c->small) return FntCharsWidth(s, len);
+  for (i = 0; i < len; i++) {
+    if ((u8)s[i] >= 0x81 && i + 1 < len) { w += FntCharsWidth(s + i, 2); i++; }
+    else w += 4;
+  }
+  return w;
+}
+
+/* the program's own drawing of text, in the font it has chosen */
+static void chars_in(const Ctx *c, const char *s, s16 len, s16 x, s16 y) {
+  s16 i;
+  if (!c->small) { chars(s, len, x, y); return; }
+  for (i = 0; i < len; i++) {
+    if ((u8)s[i] >= 0x81 && i + 1 < len) {
+      chars(s + i, 2, x, y);
+      x += FntCharsWidth(s + i, 2);
+      i++;
+    } else {
+      tiny_char((u8)s[i], x, y);
+      x += 4;
+    }
+  }
+}
+
+/* As much of a string as fits in a width, with ".." after it when asked for;
+ * *rest is where it was cut. 1 when it was. */
+static int cut(const Ctx *c, const char *s, s16 width, char *out, const char **rest, int dots) {
+  s16 len, n = 0, step, room = width;
+  if (!s || !out) return 0;
+  len = StrLen(s);
+  if (width_in(c, s, len) <= width) {
+    MemMove(out, s, len + 1);
+    if (rest) *rest = s + len;
+    return 0;
+  }
+  if (dots) room -= width_in(c, "..", 2);
+  while (n < len) {
+    step = (u8)s[n] >= 0x81 && n + 1 < len ? 2 : 1;
+    if (width_in(c, s, n + step) > room || s[n] == '\n') break;
+    n += step;
+  }
+  if (n) MemMove(out, s, n);
+  if (dots) { out[n] = '.'; out[n + 1] = '.'; out[n + 2] = 0; }
+  else out[n] = 0;
+  if (rest) *rest = s + n;
+  return 1;
 }
 
 static void text(const char *s, s16 left, s16 right, s16 y, int centre) {
@@ -505,16 +584,43 @@ static void draw(Ctx *c, u16 i) {
     draw_scrollbar(o);
     return;
   }
+  if (p->type == LISTC) {       /* rows at 16, count, top, chosen, strings at 20 */
+    const char *const *list = (const char *const *)be32(o + 20);
+    u16 k, rows = o[16], count = o[17], top = o[18];
+    s16 ly = p->top + 1;
+    frame(p->left, p->top, p->right, p->bottom);
+    for (k = top; list && k < count && (!rows || k < top + rows) && ly + 11 <= p->bottom; k++, ly += LINE) {
+      aligned(list[k], p->left + 3, ly, p->right - 3, 0);
+      if (k == o[19]) {
+        Rect r = { p->left + 1, ly, p->right - p->left - 1, 11 };
+        WinInvertRectangle(&r, 0);
+      }
+    }
+    return;
+  }
+  if (p->type == TEXTFIELDC) {  /* Buffer at 16 */
+    const char *t = (const char *)be32(o + 16);
+    u16 n, len;
+    s16 ly = p->top;
+    while (t && *t && ly <= p->bottom && (n = FntWordWrap(t, (u16)(p->right - p->left + 1))) != 0) {
+      len = n;
+      while (len && t[len - 1] == '\n') len--;
+      chars(t, len, p->left, ly);
+      ly += 11;
+      t += n;
+    }
+    return;
+  }
   if (p->type == FIELDEDITC) {  /* Buffer at 22 */
     const char *t = (const char *)be32(o + 22);
     {                           /* a dotted line under each line of text */
       u16 k, lines = be16(o + 16);
-      if (!lines || lines > 10) lines = 1;
+      if (!lines || lines > 16) lines = 1;
       for (k = 1; k <= lines; k++)
         dot_row(p->left, p->right,
                 p->top + (s16)((u16)mul((u16)(p->bottom - p->top), k) / lines));
     }
-    if (be16(o + 16) > 1 && be16(o + 16) <= 10) {  /* text on the lines, wrapped */
+    if (be16(o + 16) > 1 && be16(o + 16) <= 16) {  /* text on the lines, wrapped */
       u16 lines = be16(o + 16), total = 0, skip, k, n;
       u16 room = (u16)(p->right - p->left - 4);
       const char *m = t;
@@ -654,7 +760,8 @@ static u16 comp_size(u8 type) {
   switch (type) {
     case LABELC: case CANVASC: return 24;
     case FIELDEDITC: case TABLEC: return 52;
-    case 16 /* TEXTFIELDC */: return 28;
+    case LISTC: return 24;
+    case TEXTFIELDC: return 28;
   }
   return 32;
 }
@@ -709,6 +816,11 @@ static void load_form(Ctx *c) {
       *(u32 *)(r + 40) = 0;
       *(u32 *)(r + 44) = 0;
       *(u32 *)(r + 48) = 0;
+    } else if (p->type == LISTC) {
+      r[17] = 0;
+      *(u32 *)(r + 20) = 0;     /* the program gives the strings */
+    } else if (p->type == TEXTFIELDC) {
+      *(u32 *)(r + 16) = 0;
     }
     p->label = label ? (const char *)m + label : 0;
     *(u32 *)(r + 12) = 0;
@@ -1190,7 +1302,7 @@ static int edit_groups(Ctx *c, u16 table, u32 *count, char **list, const char *t
 
 static int pressable(u8 t) {
   return (t >= BUTTONC && t <= PUSHBUTTONC) || t == CHECKBOXC || t == FIELDEDITC ||
-         t == REPEATBUTTONC || t == SCROLLBARC || t == TABLEC;
+         t == REPEATBUTTONC || t == SCROLLBARC || t == TABLEC || t == LISTC;
 }
 
 /* The picture under the pen (component index + 1). Applications make buttons of
@@ -1248,7 +1360,7 @@ static int field_key(Ctx *c, u16 chr) {
       for (at = 0, last = 0; at < len; at += t[at] >= 0x81 && at + 1 < len ? 2 : 1) last = at;
       t[last] = 0;
     }
-  } else if (chr >= 32) {
+  } else if (chr >= 32 || (chr == 10 && be16(o + 16) > 1)) {
     u16 n = chr > 255 ? 2 : 1;
     if (len + n > max) {        /* the buffer is one longer than max */
       c->rejected++;
@@ -1447,6 +1559,13 @@ static int event_get(Ctx *c, CvEvent *out) {
           table_tap(c, o, c->comp[i - 1].id, e.x, e.y);
         } else if (type == SCROLLBARC) {
           scroll_tap(c, o, c->comp[i - 1].id, e.y);
+        } else if (type == LISTC) {
+          u16 row = (u16)(e.y - c->comp[i - 1].top - 1) / LINE + o[18];
+          if (row < o[17]) {
+            o[19] = (u8)row;
+            draw(c, i - 1);
+            post(c, LISTSELECTEVENT, c->comp[i - 1].id, row);
+          }
         } else {
           if (type == CHECKBOXC) o[10] = !o[10];
           if (type == PUSHBUTTONC || type == RADIOBUTTONC) { o[10] = 1; select_one(c, i - 1); }
@@ -1896,12 +2015,15 @@ static u16 format(char *out, u32 size, const char *f, const u32 *a) {
   if (!out || !size || !f) return 0;
   end = out + size - 1;
   while (*f && p < end) {
-    u16 width = 0;
+    u16 width = 0, most;
     char pad = ' ';
     if (*f != '%') { *p++ = *f++; continue; }
     f++;
     if (*f == '0') pad = '0';
     while (*f >= '0' && *f <= '9') width = (u16)(width * 10 + *f++ - '0');
+    most = 0x7fff;              /* %.4s: no more of a string than that */
+    if (*f == '.')
+      for (f++, most = 0; *f >= '0' && *f <= '9'; f++) most = (u16)(most * 10 + *f - '0');
     while (*f == 'l') f++;
     switch (*f) {
       case 'd': {
@@ -1914,7 +2036,7 @@ static u16 format(char *out, u32 size, const char *f, const u32 *a) {
       case 'c': *p++ = (char)*a++; break;
       case 's': {
         const char *v = (const char *)*a++;
-        while (v && *v && p < end) *p++ = *v++;
+        while (v && *v && p < end && most--) *p++ = *v++;
         break;
       }
       case 0: continue;
@@ -2352,7 +2474,50 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         return 0;
       }
     case 0x063d: /* FMGetStringWidth(text) */
-      return a[0] ? FntCharsWidth((const char *)a[0], StrLen((const char *)a[0])) : 0;
+      return a[0] ? width_in(c, (const char *)a[0], StrLen((const char *)a[0])) : 0;
+    case 0x063a: /* FMSetTextAttribute(grey, style, underline): one look here */
+      return 0;
+    case 0x063b: /* FMDrawChar(x, y, code) */
+      {
+        char one[3];
+        u16 code = (u16)a[2];
+        if (code > 255) { one[0] = (char)(code >> 8); one[1] = (char)code; one[2] = 0; }
+        else { one[0] = (char)code; one[1] = 0; }
+        if (!c->window) {
+          chars_in(c, one, StrLen(one), (s16)a[0], (s16)a[1]);
+          color_text(c, (s16)a[0], (s16)a[1]);
+        }
+        return 0;
+      }
+    case 0x0640: /* FMTruncateString(text, width, out, &rest) */
+      return cut(c, (const char *)a[0], (s16)a[1], (char *)a[2], (const char **)a[3], 0);
+    case 0x037d: /* FontShrinkString(text, out, width, font, dotted) */
+      {
+        u8 was = c->small;
+        c->small = (u8)a[3] == 0;
+        cut(c, (const char *)a[0], (s16)a[2], (char *)a[1], 0, (u8)a[4] != 0);
+        c->small = was;
+        return 0;
+      }
+    case 0x0732: /* TextFieldSetBuffer(field, text) */
+    case 0x065e: /* ListSetList(list, count, chosen, strings, draw) */
+      {
+        u16 i;
+        for (i = 0; i < c->count; i++)
+          if (c->obj[i] == (u8 *)a[0]) break;
+        if (i == c->count) return 0;
+        if (sel == 0x0732 && c->comp[i].type == TEXTFIELDC) {
+          *(u32 *)(c->obj[i] + 16) = a[1];
+          draw(c, i);
+        } else if (sel == 0x065e && c->comp[i].type == LISTC) {
+          c->obj[i][17] = (u8)a[1];
+          c->obj[i][18] = 0;
+          c->obj[i][19] = (u8)a[2];
+          *(u32 *)(c->obj[i] + 20) = a[3];
+          if ((u8)a[4]) draw(c, i);
+        }
+        return 0;
+      }
     case 0x0651: /* ComponentSetVisible(component, draw) */
     case 0x0652: /* ComponentSetInvisible(component, clear) */
       p = component(c, a[0]);
@@ -2403,8 +2568,10 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       p = component(c, a[0]);
       focus(c, p && sel == 0x035d ? (u16)(p - c->comp) + 1 : 0);
       return 0;
+    case 0x0639: /* FMSetFont(font): 0 is the small one, the others are ours */
+      c->small = (u8)a[0] == 0;
+      return 0;
     case 0x0566: /* FieldEditSetCursorToRear: the cursor is always there */
-    case 0x0639: /* FMSetFont: one font here */
     case 0x0529: /* SetRepeatKeyPeriod */
     case 0x077b: /* SystemSoundOn */
       return 0;
@@ -2534,7 +2701,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return format((char *)a[0], a[1], (const char *)a[2], a + 3);
     case 0x063c: /* FMDrawString(x, y, text) */
       if (a[2]) {
-        chars((const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
+        chars_in(c, (const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
         color_text(c, (s16)a[0], (s16)a[1]);
       }
       return 0;

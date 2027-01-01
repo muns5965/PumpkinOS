@@ -20,6 +20,7 @@ typedef struct {
   CvScan scan[CVDB_SCANS];
   struct Kept *strings;         /* handed out as pointers */
   unsigned char shut;           /* every database call fails */
+  unsigned char wrote;          /* the Palm database is to be closed */
 } CvDb;
 
 /* 0 when the selector is no database call; 1 when it was carried out and

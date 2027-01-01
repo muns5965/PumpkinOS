@@ -101,6 +101,7 @@ static int add_record(CvDb *d, const u8 *bytes, u16 size) {
   void *p;
   u16 err;
   if (!h) return NO_MEMORY;
+  d->wrote = 1;
   p = MemHandleLock(h);
   err = DmWrite(p, 0, bytes, size);
   MemHandleUnlock(h);
@@ -118,6 +119,7 @@ static int put_record(CvDb *d, u16 index, const u8 *bytes, u16 size) {
     void *h = DmGetRecord(d->db, 0);
     u16 failed;
     if (!h) return FAIL;
+    d->wrote = 1;
     failed = DmWrite(MemHandleLock(h), 0, bytes, size);
     MemHandleUnlock(h);
     DmReleaseRecord(d->db, 0, 0x0100);
@@ -712,6 +714,59 @@ out:
   return err;
 }
 
+/* ---- tables built into a CellVic device ---- */
+
+/* The memo table of the device: the text and the day it was written, both
+ * strings. It is made, empty, when an application first asks for it; the
+ * application's own database holds it. The field names are ours. */
+static void built_in(CvDb *d, const char *name) {
+  u8 info[2 * INFO];
+  u16 id;
+  if (!same(name, "MemoDB", NAME) || table_by_name(d, name, &id)) return;
+  clear(info, sizeof(info));
+  MemMove(info + 1, "Memo", 5);
+  p32(info + 22, STRING);
+  info[INFO] = 1;
+  MemMove(info + INFO + 1, "Date", 5);
+  p32(info + INFO + 22, STRING);
+  create_table(d, name, 2, info, 1, &id);
+}
+
+/* one field in the form in which a program reads it */
+static int field_data(CvDb *d, const u8 *f, u8 *fd) {
+  u16 len = w16(f + 2);
+  fd[0] = f[0];
+  p32(fd + 2, f[1]);
+  p32(fd + 6, len);
+  p32(fd + 10, 0);
+  if (f[1] == INT2 || f[1] == INT4) {
+    MemMove(fd + 10, f + 4, len);
+  } else {
+    const char *copy = kept_string(d, f + 4, len);
+    if (!copy) return NO_MEMORY;
+    p32(fd + 10, (u32)copy);
+  }
+  return OK;
+}
+
+/* the status flags of a record: added, deleted, modified, archived, secret */
+static int set_status(CvDb *d, u16 table, u32 id, u16 flag, int on) {
+  u16 index, size;
+  const u8 *r = find_rec(d, table, id, &index, &size);
+  u8 *b;
+  int err;
+  if (!r) return BAD_REC;
+  if (flag > 7) return FAIL;
+  b = MemPtrNew(size);
+  if (!b) return NO_MEMORY;
+  MemMove(b, r, size);
+  if (on) b[8] |= (u8)(1 << flag);
+  else b[8] &= (u8)~(1 << flag);
+  err = put_record(d, index, b, size);
+  MemPtrFree(b);
+  return err;
+}
+
 /* ---- the calls ---- */
 
 static int get_field(CvDb *d, CvScan *s, u32 id, u8 field, const u8 **out) {
@@ -794,6 +849,7 @@ static int cat_change(CvDb *d, u16 table, u8 id, const char *name) { /* name 0: 
 static int drop_table(CvDb *d, u16 table) {
   u16 i, index;
   if (!find_table(d, table, 0)) return BAD_TABLE;
+  d->wrote = 1;
   i = DmNumRecords(d->db);
   while (i-- > 1) {
     const u8 *p = record(d, i, 0);
@@ -835,6 +891,7 @@ static int call(CvDb *d, u16 sel, u32 *a) {
       return create_table(d, (const char *)a[0], a[1], (const u8 *)a[2], (u8)a[3], (u16 *)a[4]);
     case 0x060d: { /* DBMGetTableId(name, &table) */
       u16 id;
+      if (a[0]) built_in(d, (const char *)a[0]);
       if (!a[0] || !table_by_name(d, (const char *)a[0], &id)) return BAD_TABLE_NAME;
       if (a[1]) *(u16 *)a[1] = id;
       return OK;
@@ -968,6 +1025,19 @@ static int call(CvDb *d, u16 sel, u32 *a) {
       if (!err) d->scan[(u16)*scan - 1].pad = cat == ALL ? 0 : cat;
       return err;
     }
+    case 0x052f: /* DBMOpenSeqScanCatWithCursor(table, category, index, record, order, &scan) */
+    case 0x0530: { /* DBMOpenSeqScanTableWithCursor(table, index, record, order, &scan) */
+      u16 k = sel == 0x052f;
+      u8 cat = k ? (u8)a[1] : ALL;
+      u32 *scan = (u32 *)a[4 + k];
+      err = open_scan(d, (u16)a[0], cat, a[1 + k], 0, a[3 + k], 0, 0, scan);
+      if (err) return err;
+      s = &d->scan[(u16)*scan - 1];
+      s->pad = cat == ALL ? 0 : cat;
+      for (i = 0; i < s->n; i++)     /* the next one given is that record */
+        if (s->ids[i] == a[2 + k]) { s->cur = (s16)i - 1; break; }
+      return OK;
+    }
   }
 
   /* calls on an open scan */
@@ -1011,6 +1081,7 @@ static int call(CvDb *d, u16 sel, u32 *a) {
       return change(d, s->table, a[1], (u8)a[2], 0, 0, -1);
     case 0x0612: /* DBMDeleteRecord(scan, record, type) */
       if (!find_rec(d, s->table, a[1], &index, 0)) return BAD_REC;
+      d->wrote = 1;
       return DmRemoveRecord(d->db, index) ? FAIL : OK;
     case 0x0613: /* DBMGetFieldLength(scan, record, field, &len) */
       err = get_field(d, s, a[1], (u8)a[2], &f);
@@ -1032,26 +1103,36 @@ static int call(CvDb *d, u16 sel, u32 *a) {
         }
       }
       return OK;
-    case 0x0554: { /* DBMGetRecordFieldPtr(scan, record, field, FieldData *) */
-      u8 *fd = (u8 *)a[3];
-      u16 len;
+    case 0x0554: /* DBMGetRecordFieldPtr(scan, record, field, FieldData *) */
       err = get_field(d, s, a[1], (u8)a[2], &f);
       if (err) return err;
+      if (!a[3]) return FAIL;
+      return field_data(d, f, (u8 *)a[3]);
+    case 0x0555: { /* DBMGetRecordAllFieldsPtr(scan, record, n, FieldData[]) */
+      u8 *fd = (u8 *)a[3];
+      u16 id, done = 0;
+      r = find_rec(d, s->table, a[1], 0, 0);
+      if (!r) return BAD_REC;
       if (!fd) return FAIL;
-      len = w16(f + 2);
-      fd[0] = f[0];
-      p32(fd + 2, f[1]);
-      p32(fd + 6, len);
-      if (f[1] == INT2 || f[1] == INT4) {
-        p32(fd + 10, 0);
-        MemMove(fd + 10, f + 4, len);
-      } else {
-        const char *copy = kept_string(d, f + 4, len);
-        if (!copy) return NO_MEMORY;
-        p32(fd + 10, (u32)copy);
+      for (id = 0; id < MAXFIELDS && done < (u16)a[2]; id++) {
+        f = find_field(r, (u8)id);
+        if (!f) continue;
+        err = field_data(d, f, fd);
+        if (err) return err;
+        fd += 14;
+        done++;
       }
       return OK;
     }
+    case 0x0628: /* DBMGetRecordStatus(scan, record, flag, &value) */
+      r = find_rec(d, s->table, a[1], 0, 0);
+      if (!r) return BAD_REC;
+      if ((u16)a[2] > 7 || !a[3]) return FAIL;
+      *(u32 *)a[3] = r[8] >> (u16)a[2] & 1;
+      return OK;
+    case 0x0629: /* DBMResetRecordStatus(scan, record, flag) */
+    case 0x062a: /* DBMSetRecordStatus */
+      return set_status(d, s->table, a[1], (u16)a[2], sel == 0x062a);
     case 0x061a: /* DBMGetCategoryOfRecord(scan, record, &category) */
       r = find_rec(d, s->table, a[1], 0, 0);
       if (!r) return BAD_REC;
@@ -1063,6 +1144,7 @@ static int call(CvDb *d, u16 sel, u32 *a) {
       if (!find_cat(t, (u8)a[2])) return BAD_CAT;
       return change(d, s->table, a[1], -1, 0, 0, (u8)a[2]);
     case 0x0548: /* DBMDeleteAllRecords(scan) */
+      d->wrote = 1;
       for (i = 0; i < s->n; i++)
         if (find_rec(d, s->table, s->ids[i], &index, 0) && DmRemoveRecord(d->db, index)) return FAIL;
       s->n = 0;
@@ -1087,7 +1169,13 @@ static int is_dbm(u16 sel) {
 static int is_there(u16 sel) {
   switch (sel) {
     case 0x0509:
+    case 0x052f:
+    case 0x0530:
     case 0x0533:
+    case 0x0555:
+    case 0x0628:
+    case 0x0629:
+    case 0x062a:
     case 0x0623:
     case 0x0548:
     case 0x0554:
@@ -1134,9 +1222,21 @@ static int is_there(u16 sel) {
   return 0;
 }
 
+/* PumpkinOS writes the number of the next record only when a database is
+ * closed; after an application which was ended without that, a new record can
+ * take the number of an old one and replace it. So the database is closed
+ * after every change, and opened again by the next call. */
+static void settle(CvDb *d) {
+  if (!d->wrote || !d->db) return;
+  DmCloseDatabase(d->db);
+  d->db = 0;
+  d->wrote = 0;
+}
+
 int cvdb_call(CvDb *d, u16 sel, u32 *a, u32 *result) {
   if (sel == CVDB_IMPORT) {
     *result = (u32)(s32)(open_db(d) ? import(d, (const u8 *)a[0]) : FAIL);
+    settle(d);
     return 1;
   }
   if (!is_dbm(sel)) return 0;
@@ -1144,6 +1244,7 @@ int cvdb_call(CvDb *d, u16 sel, u32 *a, u32 *result) {
   /* DBMDestroyDB would throw away the user's data: not there either */
   if (!is_there(sel)) return 2;
   if (!d->shut && open_db(d)) *result = (u32)(s32)call(d, sel, a);
+  settle(d);
   return 1;
 }
 
