@@ -3,6 +3,8 @@
 #define CVDB_H
 
 #define CVDB_SCANS 4            /* NUM_SCANS of the SDK */
+/* not a call of any program: a[0] is a CVD file whose table is to be made */
+#define CVDB_IMPORT 0x7fff
 
 typedef struct {
   unsigned char used, index, order, pad;

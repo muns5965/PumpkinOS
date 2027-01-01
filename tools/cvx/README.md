@@ -96,7 +96,15 @@ storage is not tried.
   "CellVic 진단: <name>", as a hexadecimal number (trap, then call number). The
   memo is rewritten on the next run.
 
-Not done: CVD files, shared libraries, sound, network,
+## Data files
+
+`./build.sh app.cvx out.prc data.cvd ...` puts CVD files into the PRC. Each is
+one table, made in the program's database when it first runs; a table which is
+there is left alone. Number fields are taken to be little endian (not tried: the
+one file tried has only text and blobs). Index scans are still missing, which
+the transfer information of the subway map needs.
+
+Not done: CVD export, shared libraries, sound, network,
 several component types. The thick lines between the 3x3 sudoku boxes are
 drawn by the runtime, not by the application's form.
 

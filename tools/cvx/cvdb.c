@@ -56,6 +56,7 @@ enum { INT2, INT4, STRING, BLOB };
 #define TABLE_HEAD 34           /* kind, secondary key, id, next record id, counts, name */
 #define REC_HEAD 10             /* kind, category, table, record id, status, fields */
 #define NAME 22
+#define TABLE_NAME 21          /* TABLE_NAME_LEN + 1 of the SDK */
 #define MAXDATA 16000           /* one field */
 #define ALL 0xff
 
@@ -623,6 +624,81 @@ static int change(CvDb *d, u16 table, u32 id, int drop, u16 n, const u8 *fd, int
   return err;
 }
 
+/* ---- CVD files ---- */
+
+static int drop_table(CvDb *d, u16 table);
+
+static u32 le32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+
+/* A CVD file is one table: name[20], number of fields (numbers are little
+ * endian), {id, name[21], type} each, secondary key, number of records, and
+ * for each the number of fields it has and {id, type, length, bytes}.
+ * cvx2prc.py has checked it. A table which is there is left as it is, unless
+ * not all its records were ever put in: then it is done again. */
+static int import(CvDb *d, const u8 *p) {
+  u32 n = le32(p + 20), records, r;
+  const u8 *q = p + 24, *t;
+  u8 *info, *fd, secondary;
+  u8 numbers[MAXFIELDS << 2];
+  char name[21];
+  u16 i, k, id;
+  CvScan s;
+  int err;
+  if (!n || n > MAXFIELDS) return FAIL;
+  MemMove(name, p, 20);
+  name[20] = 0;
+  secondary = q[(u16)n * 23];
+  records = le32(q + (u16)n * 23 + 1);
+  if (table_by_name(d, name, &id)) {
+    t = find_table(d, id, 0);
+    if (!t || w32(t + 4) > records) return OK;
+    err = drop_table(d, id);
+    if (err) return err;
+  }
+  info = MemPtrNew((u32)n * (u16)INFO);
+  fd = MemPtrNew((u32)MAXFIELDS * (u16)14);
+  if (!info || !fd) { err = NO_MEMORY; goto out; }
+  for (i = 0; i < (u16)n; i++, q += 23) {
+    u8 *f = info + i * INFO;
+    clear(f, INFO);
+    MemMove(f, q, 22);
+    p32(f + 22, q[22]);
+  }
+  err = create_table(d, name, n, info, secondary, &id);
+  if (err) goto out;
+  clear(&s, sizeof(s));
+  s.table = id;
+  q += 5;
+  for (r = 0; !err && r < records; r++) {
+    k = *q++;
+    if (k > MAXFIELDS) { err = FAIL; break; }
+    for (i = 0; i < k; i++) {
+      u8 *f = fd + i * 14, type = q[1];
+      u32 len = le32(q + 2);
+      clear(f, 14);
+      f[0] = q[0];
+      p32(f + 2, type);
+      q += 6;
+      if (type == INT2 || type == INT4) {       /* to the program's byte order */
+        u8 *v = numbers + (i << 2);
+        u16 b, bytes = type == INT2 ? 2 : 4;
+        for (b = 0; b < bytes; b++) v[b] = q[bytes - 1 - b];
+        MemMove(f + 10, v, bytes);
+      } else {
+        p32(f + 6, len);
+        p32(f + 10, (u32)q);
+      }
+      q += (u16)len;
+    }
+    err = insert(d, &s, k, fd, 0);
+  }
+  if (err) drop_table(d, id);
+out:
+  if (info) MemPtrFree(info);
+  if (fd) MemPtrFree(fd);
+  return err;
+}
+
 /* ---- the calls ---- */
 
 static int get_field(CvDb *d, CvScan *s, u32 id, u8 field, const u8 **out) {
@@ -724,6 +800,24 @@ static int call(CvDb *d, u16 sel, u32 *a) {
   switch (sel) {
     case 0x0604: /* DBMInitDB() */
       return OK;
+    case 0x074b: /* DBMGetNumTables(&n) */
+    case 0x0770: { /* DBMGetNameTables(n, names) */
+      char **names = sel == 0x0770 ? (char **)a[1] : 0;
+      u32 found = 0;
+      n = DmNumRecords(d->db);
+      for (i = 1; i < n; i++) {
+        r = record(d, i, 0);
+        if (!r || r[0] != KIND_TABLE) continue;
+        if (names && found < a[0] && names[(u16)found]) MemMove(names[(u16)found], r + 12, TABLE_NAME);
+        found++;
+      }
+      if (sel == 0x074b) {
+        if (!a[0]) return FAIL;
+        *(u32 *)a[0] = found;
+        return OK;
+      }
+      return names ? OK : FAIL;
+    }
     case 0x0606: /* DBMCreateTable(name, n, fields, secondary key, &table) */
       return create_table(d, (const char *)a[0], a[1], (const u8 *)a[2], (u8)a[3], (u16 *)a[4]);
     case 0x060d: { /* DBMGetTableId(name, &table) */
@@ -998,12 +1092,18 @@ static int is_there(u16 sel) {
     case 0x0657:
     case 0x0658:
     case 0x0727:
+    case 0x074b:
+    case 0x0770:
       return 1;
   }
   return 0;
 }
 
 int cvdb_call(CvDb *d, u16 sel, u32 *a, u32 *result) {
+  if (sel == CVDB_IMPORT) {
+    *result = (u32)(s32)(open_db(d) ? import(d, (const u8 *)a[0]) : FAIL);
+    return 1;
+  }
   if (!is_dbm(sel)) return 0;
   *result = (u32)(s32)FAIL;
   /* DBMDestroyDB would throw away the user's data: not there either */

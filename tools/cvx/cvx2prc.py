@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Wraps a CellVic application (.cvx) and the runtime into a Palm PRC.
 
-    python3 cvx2prc.py runtime.bin app.cvx app.prc
+    python3 cvx2prc.py runtime.bin app.cvx app.prc [data.cvd ...]
+
+The .cvd files go into the PRC; their tables are made when it first runs.
 """
 import os
 import struct
@@ -25,7 +27,32 @@ def program(d):
     die('no program found: not a CellVic application')
 
 
-def main(code_path, cvx_path, prc_path):
+def check_cvd(path):
+    """The table file as it is, after seeing that all of it reads."""
+    d = open(path, 'rb').read()
+    try:
+        fields, at = struct.unpack_from('<I', d, 20)[0], 24
+        assert 0 < fields <= 32
+        for _ in range(fields):
+            assert d[at + 22] <= 3
+            at += 23
+        records, at = struct.unpack_from('<I', d, at + 1)[0], at + 5
+        for _ in range(records):
+            n, at = d[at], at + 1
+            assert n <= 32
+            for _ in range(n):
+                kind, size = d[at + 1], struct.unpack_from('<I', d, at + 2)[0]
+                assert kind <= 3 and size <= 16000 and (kind > 1 or size == 2 << kind)
+                at += 6 + size
+        assert at == len(d)
+    except (AssertionError, IndexError, struct.error):
+        die('%s: not a CVD file this can read' % path)
+    if len(d) > 65000:
+        die('%s: larger than one resource holds' % path)
+    return d
+
+
+def main(code_path, cvx_path, prc_path, cvd_paths=()):
     code = open(code_path, 'rb').read()
     d = open(cvx_path, 'rb').read()
     start, text, data, bss, trsize, drsize = program(d)
@@ -69,6 +96,7 @@ def main(code_path, cvx_path, prc_path):
                 for i, at in enumerate(range(0, len(image), 0x8000))]
     entries += [(b'CVXb', i, blob) for i, blob in pictures]
     entries += [(b'CVXn', i, blob) for i, blob in menus]
+    entries += [(b'CVXd', 1000 + i, check_cvd(path)) for i, path in enumerate(cvd_paths)]
     # optional colours, one line each:
     #   checksum WxH rrggbb*16          pictures of 16 greys (checksum 0: any)
     #   area x1 y1 x2 y2 white|black rrggbb
@@ -101,6 +129,6 @@ def main(code_path, cvx_path, prc_path):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
+    if len(sys.argv) < 4:
         die(__doc__)
-    main(*sys.argv[1:])
+    main(*sys.argv[1:4], sys.argv[4:])

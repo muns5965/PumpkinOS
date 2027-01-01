@@ -2375,6 +2375,9 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         if ((u8)a[2]) { draw(c, (u16)(p - c->comp)); box_lines(c); }
       }
       return 0;
+    case 0x0104: /* MoveBlock(source, destination, size) */
+      if (a[0] && a[1] && a[2]) MemMove((void *)a[1], (const void *)a[0], a[2]);
+      return 0;
     case 0x0118: /* Lmalloc */
     case 0x051a: /* sLmalloc */
       return (u32)allocate(a[0], 0);
@@ -2683,6 +2686,15 @@ static void run(void) {
   c->cvdb.shut = 1;
   ((s32 (*)(s32, s32))image)(3, 0);
   c->cvdb.shut = 0;
+  /* the data files which came with the program */
+  for (i = 0; ; i++) {
+    const u8 *data = resource(0x43565864UL /* CVXd */, (u16)(1000 + i));
+    if (!data) break;
+    {
+      u32 file = (u32)data;
+      cv_call(c, CVDB_IMPORT, &file);
+    }
+  }
   ((s32 (*)(s32, s32))image)(0, 0);     /* AppMain(NORMAL_START, 0) */
   cvdb_close(&c->cvdb);
   while (c->depth) {
