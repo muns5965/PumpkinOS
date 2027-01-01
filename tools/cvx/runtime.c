@@ -1947,6 +1947,49 @@ static int put_colored(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h) {
   return 1;
 }
 
+/* A 1 bit picture of 16x16 with an entry in the colour file is a block. Its
+ * black pixels take colour 15 at the rim and 14 inside, its white pixels a
+ * face (2) with a light edge (1) and a shaded one (3). */
+static u8 tile_of(Ctx *c, const u8 *src, u16 w, u16 h) {
+  u16 k, i, q = 0, n;
+  if (!c->colors || !src || w != 16 || h != 16) return 0;
+  n = be16(c->colors);
+  if (n > COLORS) return 0;
+  for (i = 0; i < 32; i++) q = (u16)((q << 1 | q >> 15) + src[i]);
+  for (k = 0; k < n; k++) {
+    const u8 *e = c->colors + 4 + k * ENTRY;
+    if (be16(e) == q && e[2] == 16 && e[3] == 16) return (u8)(k + 1);
+  }
+  return 0;
+}
+
+static u8 tile_pixel(const u8 *src, u16 i, u16 j) {
+  if ((src[(j << 1) + (i >> 3)] >> (7 - (i & 7))) & 1)
+    return i < 2 || i > 13 || j < 3 || j > 14 ? 15 : 14;
+  if (!i || i == 15 || !j) return 0;  /* the corners outside the rim */
+  return i == 2 || j == 3 ? 1 : i == 13 || j == 14 ? 3 : 2;
+}
+
+static int put_tile(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h) {
+  u16 i, j;
+  u8 *b, *row, k = tile_of(c, src, w, h);
+  if (!k) return 0;
+  b = MemPtrNew(16 + 256);
+  if (!b) return 0;
+  MemSet(b, 16 + 256, 0);
+  ((u16 *)b)[0] = 16;
+  ((u16 *)b)[1] = 16;
+  ((u16 *)b)[2] = 16;
+  b[8] = 8;
+  b[9] = 2;
+  row = b + 16;
+  for (j = 0; j < 16; j++, row += 16)
+    for (i = 0; i < 16; i++) row[i] = c->ramp[k][tile_pixel(src, i, j)];
+  WinDrawBitmap(b, x, y);
+  MemPtrFree(b);
+  return 1;
+}
+
 /* A picture with 16 greys, two pixels a byte, as a 4 bit Palm bitmap. */
 static void put_image(const u8 *src, s16 x, s16 y, u16 w, u16 h) {
   u16 row_bytes, size, i, j;
@@ -2092,11 +2135,13 @@ static void window_fill(Ctx *c, u8 v, s16 x, s16 y, s16 w, s16 h) {
     for (i = 0; i < w && i < 320; i++) window_pixel(c, x + i, y + j, v);
 }
 
+static u8 tile_of(Ctx *c, const u8 *src, u16 w, u16 h);
+static u8 tile_pixel(const u8 *src, u16 i, u16 j);
 static void window_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h, int grey) {
   u16 i, j;
   u32 n = 0;
   if (!src || w > 320 || h > 320) return;
-  c->cls = grey ? color_of(c, src, w, h) : 0;
+  c->cls = grey ? color_of(c, src, w, h) : tile_of(c, src, w, h);
   if (c->cls && (c->cmap_of != c->window || c->cmap_w != c->window_w || c->cmap_h != c->window_h)) {
     u32 size = mul(c->window_w, c->window_h);
     if (c->cmap) MemPtrFree(c->cmap);
@@ -2113,6 +2158,7 @@ static void window_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h, int 
     for (i = 0; i < w; i++, n++) {
       u8 v;
       if (grey) v = (n & 1) ? src[n >> 1] & 15 : src[n >> 1] >> 4;
+      else if (c->cls) v = tile_pixel(src, i, j);
       else v = (src[n >> 3] >> (7 - (u16)(n & 7))) & 1 ? 15 : 0;
       window_pixel(c, x + i, y + j, v);
     }
@@ -2424,10 +2470,12 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     }
   }
   switch (sel) {
+    /* Puzzle Bobble gives the number 160 where the old width and height are
+     * to be written: anything that low is not an address. */
     case 0x0422: /* ChangeWindow(buffer, width, height, &old, &old width, &old height) */
       if (a[3]) *(u32 *)a[3] = (u32)c->window;  /* 0 stands for the screen */
-      if (a[4]) *(u16 *)a[4] = c->window ? c->window_w : 160;
-      if (a[5]) *(u16 *)a[5] = c->window ? c->window_h : 160;
+      if (a[4] >= 0x1000) *(u16 *)a[4] = c->window ? c->window_w : 160;
+      if (a[5] >= 0x1000) *(u16 *)a[5] = c->window ? c->window_h : 160;
       c->window = (u8 *)a[0];
       c->window_w = (u16)a[1];
       c->window_h = (u16)a[2];
@@ -2800,6 +2848,9 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       box((u16)a[0], 0, 0, 160, 160);
       return 0;
     case 0x0409: /* PutRec(bitmap, x, y, width, height, style, invert) */
+      if ((u16)a[6] == 0 &&
+          put_tile(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]))
+        return 0;
       if ((u16)a[6] != 0 ||
           !put_kept(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0))
         put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], (u16)a[6] != 0);
