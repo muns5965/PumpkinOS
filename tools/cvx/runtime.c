@@ -1,0 +1,438 @@
+/* Runs a CellVic application inside a Palm OS application.
+ *
+ * Both are 68000 code. The program is copied to the heap and relocated, and
+ * each of its system call stubs (moveq #n,d0; trap #k; rts; nop) is replaced
+ * by a call into cv_call() below, which does the job with Palm OS calls.
+ * Only what is needed by the first program tried (a sudoku) is done.
+ * Built with -mshort and without globals. */
+
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef short s16;
+typedef unsigned long u32;
+typedef long s32;
+
+void *MemPtrNew(u32 size);
+u16 MemPtrFree(void *p);
+u16 MemSet(void *p, s32 n, u16 value_high);
+u16 MemMove(void *d, const void *s, s32 n);
+void *MemHandleLock(void *h);
+void *DmGet1Resource(u32 type, u16 id);
+u8 SysHandleEvent(void *event);
+void EvtGetEvent(void *event, s32 timeout);
+void WinDrawChars(const char *s, s16 len, s16 x, s16 y);
+typedef struct { s16 x, y, w, h; } Rect;
+void WinEraseRectangle(const Rect *r, u16 corner);
+void WinInvertRectangle(const Rect *r, u16 corner);
+void WinDrawLine(s16 x1, s16 y1, s16 x2, s16 y2);
+s16 FntCharsWidth(const char *s, s16 len);
+u16 FntWordWrap(const char *s, u16 width);
+u16 StrLen(const char *s);
+void *FrmNewForm(u16 id, const char *title, s16 x, s16 y, s16 w, s16 h, u16 modal, u16 def, u16 help, u16 menu);
+void FrmSetActiveForm(void *form);
+void FrmDrawForm(void *form);
+void FrmDeleteForm(void *form);
+u16 SysAppStartup(s16 **info, void **prev, void **globals);
+u16 SysAppExit(s16 *info, void *prev, void *globals);
+extern void cvdisp(void);
+
+#define penDownEvent 1
+#define penUpEvent 2
+#define appStopEvent 22
+typedef struct { s16 type; u8 penDown, tapCount; s16 x, y; u8 data[16]; } PalmEvent;
+
+/* CellVic event numbers (Guiall.h) */
+#define FORMLOADEVENT 9
+#define COMPONENTSELECTEVENT 16
+#define POPUPCLOSEEVENT 29
+#define APPSTOPEVENT 42
+typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
+
+#define BUTTONC 1
+#define POPUPTRIGGERC 2
+#define PUSHBUTTONC 5
+#define LABELC 11
+
+#define MAXCOMP 112
+#define QUEUE 8
+#define LINE 12
+
+typedef struct {
+  u16 id, popup;
+  u8 type, visible, border, left, top, right, bottom;
+  const char *label;
+} Comp;
+
+typedef struct {
+  u8 trampoline[12];
+  u8 *image;
+  const u8 *form;
+  u32 handler;
+  u16 count, selected, head, tail;
+  u8 stopped, loaded;
+  struct { u16 type, object, data; } queue[QUEUE];
+  u16 popup;                    /* component index + 1 set by PopupSetList */
+  const char *const *items;
+  u16 nitems, preset;
+  Comp comp[MAXCOMP];
+} Ctx;
+
+/* Big-endian like the 68000 and always at even addresses. (Assembling these
+ * from bytes is miscompiled by gcc with -mshort: a 16 bit load comes out.) */
+static u16 be16(const u8 *p) { return *(const u16 *)p; }
+static u32 be32(const u8 *p) { return *(const u32 *)p; }
+
+static void post(Ctx *c, u16 type, u16 object, u16 data) {
+  u16 next = (c->tail + 1) % QUEUE;
+  if (next == c->head) return;
+  c->queue[c->tail].type = type;
+  c->queue[c->tail].object = object;
+  c->queue[c->tail].data = data;
+  c->tail = next;
+}
+
+static void frame(s16 l, s16 t, s16 r, s16 b) {
+  WinDrawLine(l, t, r, t);
+  WinDrawLine(l, b, r, b);
+  WinDrawLine(l, t, l, b);
+  WinDrawLine(r, t, r, b);
+}
+
+static void erase(s16 l, s16 t, s16 w, s16 h) {
+  Rect r = { l, t, w, h };
+  WinEraseRectangle(&r, 0);
+}
+
+static void text(const char *s, s16 left, s16 right, s16 y, int centre) {
+  s16 len, w;
+  if (!s || !*s) return;
+  len = StrLen(s);
+  w = FntCharsWidth(s, len);
+  WinDrawChars(s, len, centre && w < right - left ? left + (right - left - w) / 2 : left, y);
+}
+
+static void invert_inside(const Comp *p) {
+  Rect r = { p->left + 1, p->top + 1, p->right - p->left - 1, p->bottom - p->top - 1 };
+  WinInvertRectangle(&r, 0);
+}
+
+static int is_cell(const Comp *p) { return p->type == PUSHBUTTONC; }
+
+static void draw(Ctx *c, u16 i) {
+  Comp *p = &c->comp[i];
+  s16 y;
+  if (!p->visible || p->type == 0) return;
+  y = p->top + (p->bottom - p->top + 1 - 11) / 2;
+  erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
+  if (p->type == LABELC) {
+    text(p->label, p->left, p->right, p->top + 1, 0);
+    return;
+  }
+  if (p->border || is_cell(p)) frame(p->left, p->top, p->right, p->bottom);
+  text(p->label, p->left + 1, p->right, y, 1);
+  if (i + 1 == c->selected) invert_inside(p);
+}
+
+/* The cells have no border on the CellVic; thick lines every third cell are
+ * added here so that the boxes can be told apart. */
+static void box_lines(Ctx *c) {
+  u16 i, n = 0;
+  for (i = 0; i < c->count; i++) {
+    const Comp *p = &c->comp[i];
+    if (!is_cell(p)) continue;
+    if (n % 9 == 2 || n % 9 == 5) WinDrawLine(p->right - 1, p->top, p->right - 1, p->bottom);
+    if (n / 9 == 2 || n / 9 == 5) WinDrawLine(p->left, p->bottom - 1, p->right, p->bottom - 1);
+    n++;
+  }
+}
+
+static void draw_all(Ctx *c) {
+  u16 i;
+  erase(0, 0, 160, 160);
+  for (i = 0; i < c->count; i++) draw(c, i);
+  box_lines(c);
+}
+
+static void load_form(Ctx *c) {
+  const u8 *f = c->form, *r = f + 48;
+  u16 i, n = be16(f + 34);
+  if (n > MAXCOMP) n = MAXCOMP;
+  for (i = 0; i < n; i++) {
+    Comp *p = &c->comp[i];
+    u32 label = 0;
+    p->id = be16(r);
+    p->left = r[2]; p->top = r[3]; p->right = r[4]; p->bottom = r[5];
+    p->type = r[6];
+    p->visible = r[8];
+    p->popup = 0;
+    p->border = 0;
+    if (p->type == LABELC) {
+      label = be32(r + 16);
+    } else if (p->type == BUTTONC || p->type == POPUPTRIGGERC || p->type == PUSHBUTTONC) {
+      p->border = r[16];
+      label = be32(r + 20);
+      p->popup = be16(r + 26);
+    }
+    p->label = label ? (const char *)f + label : 0;
+    r += p->type == LABELC ? 24 : 32;
+  }
+  c->count = n;
+  c->selected = 0;
+  c->loaded = 1;
+}
+
+/* Waits for the pen; returns 0 when the application has to stop. */
+static int tap(Ctx *c, s16 *x, s16 *y) {
+  PalmEvent e;
+  for (;;) {
+    EvtGetEvent(&e, -1);
+    if (e.type == appStopEvent) { c->stopped = 1; return 0; }
+    if (e.type == penUpEvent) { *x = e.x; *y = e.y; return 1; }
+    if (e.type != penDownEvent) SysHandleEvent(&e);
+  }
+}
+
+/* A list in a box; the first and last rows turn the pages. */
+static void popup(Ctx *c) {
+  u16 top = 0, i, rows, paged = c->nitems > 12;
+  s16 x, y, height, first;
+  if (!c->popup || !c->nitems) return;
+  rows = paged ? 10 : c->nitems;
+  height = (rows + (paged ? 2 : 0)) * LINE + 2;
+  first = (160 - height) / 2;
+  if (paged && c->preset < c->nitems) top = c->preset / rows * rows;
+  for (;;) {
+    s16 row = first + 1;
+    erase(22, first, 116, height);
+    frame(22, first, 137, first + height - 1);
+    if (paged) { text("▲ 이전", 24, 136, row, 1); row += LINE; }
+    for (i = 0; i < rows && top + i < c->nitems; i++, row += LINE) {
+      text(c->items[top + i], 26, 136, row, 1);
+      if (top + i == c->preset) {
+        Rect r = { 23, row, 114, LINE };
+        WinInvertRectangle(&r, 0);
+      }
+    }
+    if (paged) text("▼ 다음", 24, 136, first + 1 + (rows + 1) * LINE, 1);
+    if (!tap(c, &x, &y)) return;
+    if (x < 22 || x > 137 || y < first || y >= first + height) break;
+    i = (y - first - 1) / LINE;
+    if (paged) {
+      if (i == 0) { top = top >= rows ? top - rows : 0; continue; }
+      if (i == rows + 1) { if (top + rows < c->nitems) top += rows; continue; }
+      i--;
+    }
+    if (top + i < c->nitems) {
+      post(c, POPUPCLOSEEVENT, c->comp[c->popup - 1].popup, top + i);
+      break;
+    }
+  }
+  draw_all(c);
+}
+
+static void message(Ctx *c, const char *caption, const char *msg) {
+  s16 x, y, row = 46;
+  erase(10, 28, 140, 104);
+  frame(10, 28, 149, 131);
+  text(caption, 14, 146, 31, 1);
+  WinDrawLine(10, 43, 149, 43);
+  while (msg && *msg && row < 110) {
+    u16 n = FntWordWrap(msg, 132), len = n;
+    if (!n) break;
+    while (len && (msg[len - 1] == '\n' || msg[len - 1] == ' ')) len--;
+    WinDrawChars(msg, len, 14, row);
+    msg += n;
+    row += LINE;
+  }
+  frame(62, 114, 98, 127);
+  text("확인", 63, 98, 115, 1);
+  tap(c, &x, &y);
+  if (c->loaded) draw_all(c);
+}
+
+static u16 hit(Ctx *c, s16 x, s16 y) {
+  u16 i;
+  for (i = c->count; i > 0; i--) {
+    const Comp *p = &c->comp[i - 1];
+    if (p->visible && (p->type == BUTTONC || p->type == POPUPTRIGGERC || p->type == PUSHBUTTONC) &&
+        x >= p->left && x <= p->right && y >= p->top && y <= p->bottom) return i;
+  }
+  return 0;
+}
+
+static int event_get(Ctx *c, CvEvent *out) {
+  PalmEvent e;
+  u16 down = 0;
+  MemSet(out, sizeof(CvEvent), 0);
+  for (;;) {
+    if (c->stopped) { out->type = APPSTOPEVENT; return 1; }
+    if (c->head != c->tail) {
+      out->type = c->queue[c->head].type;
+      out->object = c->queue[c->head].object;
+      out->data = c->queue[c->head].data;
+      c->head = (c->head + 1) % QUEUE;
+      return 1;
+    }
+    EvtGetEvent(&e, -1);
+    if (e.type == appStopEvent) {
+      c->stopped = 1;
+    } else if (e.type == penDownEvent && (down = hit(c, e.x, e.y)) != 0) {
+      if (!is_cell(&c->comp[down - 1])) invert_inside(&c->comp[down - 1]);
+    } else if (e.type == penUpEvent && down) {
+      u16 i = down, old = c->selected;
+      down = 0;
+      if (hit(c, e.x, e.y) == i) {
+        if (is_cell(&c->comp[i - 1])) {
+          c->selected = i;
+          if (old) draw(c, old - 1);
+        }
+        post(c, COMPONENTSELECTEVENT, c->comp[i - 1].id, (u16)(e.x << 8 | e.y));
+      }
+      draw(c, i - 1);
+      box_lines(c);
+    } else {
+      SysHandleEvent(&e);
+    }
+  }
+}
+
+static Comp *component(Ctx *c, u32 handle) {
+  u16 i, id = (u16)handle;
+  for (i = 0; i < c->count; i++)
+    if (c->comp[i].id == id) return &c->comp[i];
+  return 0;
+}
+
+u32 cv_call(Ctx *c, u16 sel, u32 *a) {
+  Comp *p;
+  switch (sel) {
+    case 0x0306: /* SystemHandleEvent */
+    case 0x0317: /* MenuHandleEvent */
+      return 0;
+    case 0x030e: /* FormGo */
+      post(c, FORMLOADEVENT, (u16)a[0], 0);
+      return 1;
+    case 0x030f: /* FormNew */
+      load_form(c);
+      return 1;
+    case 0x0310: /* FormSetEventHandler */
+      c->handler = a[0];
+      return 0;
+    case 0x0311: /* FormDraw */
+      draw_all(c);
+      return 0;
+    case 0x0312: /* FormDispatchEvent */
+      if (c->handler) ((s32 (*)(u32))c->handler)(a[0]);
+      return 0;
+    case 0x0313: /* FormFree */
+      c->count = 0;
+      c->loaded = 0;
+      c->handler = 0;
+      return 0;
+    case 0x0314: /* FormGetComponentPtr: the program only passes it back */
+      return 0x10000UL | (u16)a[0];
+    case 0x0316: /* MsgBoxDo(kind, caption, message, buttons): OK only */
+      message(c, (const char *)a[1], (const char *)a[2]);
+      return 1;
+    case 0x0368: /* PopupDo */
+      popup(c);
+      return 0;
+    case 0x0369: /* PopupSetList(component, count, preset, list) */
+      p = component(c, a[0]);
+      c->popup = p ? (u16)(p - c->comp) + 1 : 0;
+      c->nitems = (u8)a[1];
+      c->preset = (u8)a[2];
+      c->items = (const char *const *)a[3];
+      return 0;
+    case 0x036f: /* GenericButtonSetLabel(component, text, draw) */
+      p = component(c, a[0]);
+      if (p) {
+        p->label = (const char *)a[1];
+        if ((u8)a[2]) { draw(c, (u16)(p - c->comp)); box_lines(c); }
+      }
+      return 0;
+    case 0x051a: /* sLmalloc */
+      return (u32)MemPtrNew(a[0]);
+    case 0x0601: /* EventGet */
+      return event_get(c, (CvEvent *)a[0]);
+    default:     /* help, about, application ID: not done yet */
+      return 0;
+  }
+}
+
+/* moveq #n,d0; trap #k; rts; nop -> jsr trampoline; .word (k << 8 | n) */
+static void patch_calls(u8 *image, u32 text_size, u32 trampoline) {
+  u32 i;
+  for (i = 0; i + 8 <= text_size; i += 2) {
+    u8 *s = image + i;
+    u16 sel;
+    if (s[0] != 0x70 || s[2] != 0x4e || s[3] < 0x41 || s[3] > 0x47 || be16(s + 4) != 0x4e75) continue;
+    sel = (u16)((s[3] & 7) << 8 | s[1]);
+    *(u16 *)s = 0x4eb9;
+    *(u32 *)(s + 2) = trampoline;
+    *(u16 *)(s + 6) = sel;
+    i += 6;
+  }
+}
+
+static void *resource(u32 type, u16 id) {
+  void *h = DmGet1Resource(type, id);
+  return h ? MemHandleLock(h) : 0;
+}
+
+static void run(void) {
+  const u32 *meta = resource(0x4356586dUL /* CVXm */, 1000);
+  const u8 *program = resource(0x43565874UL /* CVXt */, 1000);
+  const u8 *reloc = resource(0x43565872UL /* CVXr */, 1000);
+  const u8 *form = resource(0x43565866UL /* CVXf */, 1000);
+  u32 text_size, load_size, total, i, relocs, text_relocs;
+  void *palm_form;
+  u8 *image;
+  Ctx *c;
+
+  if (!meta || !program || !reloc || !form) return;
+  text_size = meta[0];
+  load_size = text_size + meta[1];
+  total = load_size + meta[2];
+  text_relocs = meta[3] / 8;
+  relocs = text_relocs + meta[4] / 8;
+  c = MemPtrNew(sizeof(Ctx));
+  image = MemPtrNew(total);
+  if (!c || !image) return;
+  MemSet(c, sizeof(Ctx), 0);
+  MemSet(image, total, 0);
+  MemMove(image, program, load_size);
+  c->image = image;
+  c->form = form;
+
+  for (i = 0; i < relocs; i++) {
+    u32 at = be32(reloc + i * 8) + (i < text_relocs ? 0 : text_size);
+    if (at + 4 <= load_size) *(u32 *)(image + at) += (u32)image;
+  }
+  *(u16 *)c->trampoline = 0x227c;       /* move.l #c,a1 */
+  *(u32 *)(c->trampoline + 2) = (u32)c;
+  *(u16 *)(c->trampoline + 6) = 0x4ef9; /* jmp cvdisp */
+  *(u32 *)(c->trampoline + 8) = (u32)&cvdisp;
+  patch_calls(image, text_size, (u32)c->trampoline);
+
+  /* An empty Palm form under everything, so that the system has one. */
+  palm_form = FrmNewForm(1000, 0, 0, 0, 160, 160, 0, 0, 0, 0);
+  if (palm_form) {
+    FrmSetActiveForm(palm_form);
+    FrmDrawForm(palm_form);
+  }
+  ((s32 (*)(s32, s32))image)(0, 0);     /* AppMain(NORMAL_START, 0) */
+  if (palm_form) FrmDeleteForm(palm_form);
+  MemPtrFree(image);
+  MemPtrFree(c);
+}
+
+__attribute__((section(".text.start"))) u32 start(void) {
+  s16 *info = 0;
+  void *prev = 0, *globals = 0;
+
+  if (SysAppStartup(&info, &prev, &globals) || !info) return 0;
+  if (info[0] == 0) run();      /* a normal launch; not reset, sync, find... */
+  SysAppExit(info, prev, globals);
+  return 0;
+}

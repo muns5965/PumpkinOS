@@ -1,0 +1,55 @@
+| Palm OS traps used by the runtime, as C functions (built with -mshort).
+        .macro trapfn name, num, words
+        .section .text.\name,"ax"
+        .globl \name
+\name:
+        link.w %fp,#-4
+        move.l %d2,-4(%fp)
+        .set off, 6 + 2 * \words
+        .rept \words
+        move.w off(%fp),-(%sp)
+        .set off, off - 2
+        .endr
+        trap #15
+        .word \num
+        move.l -4(%fp),%d2
+        unlk %fp
+        rts
+        .endm
+
+        trapfn MemPtrNew, 0xA013, 2
+        trapfn MemPtrFree, 0xA012, 2
+        trapfn MemSet, 0xA027, 5
+        trapfn MemMove, 0xA026, 6
+        trapfn MemHandleLock, 0xA021, 2
+        trapfn DmGet1Resource, 0xA060, 3
+        trapfn SysHandleEvent, 0xA0A9, 2
+        trapfn EvtGetEvent, 0xA11D, 4
+        trapfn WinDrawChars, 0xA220, 5
+        trapfn WinEraseRectangle, 0xA219, 3
+        trapfn WinInvertRectangle, 0xA21A, 3
+        trapfn WinDrawLine, 0xA213, 4
+        trapfn FntCharsWidth, 0xA16B, 3
+        trapfn FntWordWrap, 0xA2D9, 3
+        trapfn StrLen, 0xA0C7, 2
+        trapfn FrmNewForm, 0xA32B, 11
+        trapfn FrmSetActiveForm, 0xA174, 2
+        trapfn FrmDrawForm, 0xA171, 2
+        trapfn FrmDeleteForm, 0xA170, 2
+        trapfn SysAppStartup, 0xA08F, 6
+        trapfn SysAppExit, 0xA090, 6
+
+| Every CellVic system call of the application lands here. The stub did
+| "jsr trampoline" followed by a word with (trap << 8 | number); the
+| trampoline loaded the context into a1.
+        .section .text.cvdisp,"ax"
+        .globl cvdisp
+cvdisp:
+        move.l (%sp)+,%a0
+        move.w (%a0),%d0
+        pea 4(%sp)              | the application's arguments, 4 bytes each
+        move.w %d0,-(%sp)
+        move.l %a1,-(%sp)
+        bsr.w cv_call
+        lea 10(%sp),%sp
+        rts

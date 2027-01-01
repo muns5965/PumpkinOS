@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Wraps a CellVic application (.cvx, "SDK1") and the runtime into a Palm PRC.
+
+    python3 cvx2prc.py runtime.bin app.cvx app.prc
+"""
+import struct
+import sys
+
+BOOT = 0x170          # the loader which CellVic's gencvx puts before the program
+A_OUT = BOOT + 0x250  # a.out header of the program (OMAGIC), text follows it
+
+
+def die(msg):
+    sys.exit('cvx2prc: ' + msg)
+
+
+def main(code_path, cvx_path, prc_path):
+    code = open(code_path, 'rb').read()
+    d = open(cvx_path, 'rb').read()
+    if d[:4] != b'SDK1' or len(d) < A_OUT + 32:
+        die('not an SDK1 CellVic application')
+    magic, text, data, bss, _, entry, trsize, drsize = struct.unpack_from('>8I', d, A_OUT)
+    if magic & 0xffff != 0o407 or entry:
+        die('unexpected program header')
+    start = A_OUT + 32
+    relocs = d[start + text + data: start + text + data + trsize + drsize]
+    res = d[start + text + data + trsize + drsize:]
+    if len(relocs) != trsize + drsize or text + data > 0xfff0:
+        die('truncated or too large program')
+
+    # resource directory: 4 zero bytes, then {kind, id, size, offset, 0}
+    forms = []
+    at = 4
+    while at + 16 <= len(res):
+        kind, ident, size, off = struct.unpack_from('>HHII', res, at)
+        if not kind:
+            break
+        if kind == 50:
+            forms.append((ident, res[off:off + size]))
+        at += 16
+    if not forms:
+        die('no form resource')
+
+    name = d[struct.unpack_from('>I', d, 4)[0] - 0x70000:].split(b'\0')[0].decode('cp949', 'replace')
+    title = ('Cv ' + name).encode('cp949', 'replace')[:31]
+    creator = ('Cv' + (name + 'xx')[:2]).encode('ascii', 'replace')[:4]
+    meta = struct.pack('>5I', text, data, bss, trsize, drsize)
+    entries = [(b'code', 0, struct.pack('>4I', 4, 4, 0, 0)), (b'code', 1, code),
+               (b'tAIN', 1000, title + b'\0'),
+               (b'CVXm', 1000, meta), (b'CVXt', 1000, d[start:start + text + data]),
+               (b'CVXr', 1000, relocs)] + [(b'CVXf', i, blob) for i, blob in forms]
+    head = title.ljust(32, b'\0') + struct.pack('>HHIIIIII4s4sIIH', 1, 1, 0, 0, 0, 0, 0, 0,
+                                               b'appl', creator, 0, 0, len(entries))
+    off = 78 + 10 * len(entries) + 2
+    index = body = b''
+    for t, i, blob in entries:
+        index += struct.pack('>4sHI', t, i, off + len(body))
+        body += blob
+    open(prc_path, 'wb').write(head + index + b'\0\0' + body)
+    print('%s: program %d+%d+%d bytes, %d relocations, %d form(s)'
+          % (prc_path, text, data, bss, len(relocs) // 8, len(forms)))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 4:
+        die(__doc__)
+    main(*sys.argv[1:])
