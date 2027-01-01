@@ -14,6 +14,7 @@ typedef long s32;
 
 void *MemPtrNew(u32 size);
 u16 MemPtrFree(void *p);
+u32 MemPtrSize(void *p);
 u16 MemSet(void *p, s32 n, u16 value_high);
 u16 MemMove(void *d, const void *s, s32 n);
 void *MemHandleLock(void *h);
@@ -94,6 +95,7 @@ typedef struct {
   const u8 *form;
   u32 handler;
   u16 count, selected, head, tail;
+  u16 down;                     /* component index + 1 under the pen */
   u8 stopped, loaded;
   struct { u16 type, object, data; } queue[QUEUE];
   u16 popup;                    /* component index + 1 set by PopupSetList */
@@ -338,7 +340,6 @@ static u16 hit(Ctx *c, s16 x, s16 y) {
 
 static int event_get(Ctx *c, CvEvent *out) {
   PalmEvent e;
-  u16 down = 0;
   MemSet(out, sizeof(CvEvent), 0);
   for (;;) {
     if (c->stopped) { out->type = APPSTOPEVENT; return 1; }
@@ -361,15 +362,15 @@ static int event_get(Ctx *c, CvEvent *out) {
     }
     if (e.type == appStopEvent) {
       c->stopped = 1;
-    } else if (e.type == penDownEvent && (down = hit(c, e.x, e.y)) != 0) {
-      if (!is_cell(&c->comp[down - 1])) invert_inside(&c->comp[down - 1]);
-    } else if ((e.type == penDownEvent || (e.type == penUpEvent && !down)) &&
+    } else if (e.type == penDownEvent && (c->down = hit(c, e.x, e.y)) != 0) {
+      if (!is_cell(&c->comp[c->down - 1])) invert_inside(&c->comp[c->down - 1]);
+    } else if ((e.type == penDownEvent || (e.type == penUpEvent && !c->down)) &&
                e.x >= 0 && e.x < 160 && e.y >= 0 && e.y < 160) {
       /* outside the components: the program gets the pen itself */
       post(c, e.type == penDownEvent ? PENDOWNEVENT : PENUPEVENT, 0, (u16)(e.x << 8 | e.y));
-    } else if (e.type == penUpEvent && down) {
-      u16 i = down, old = c->selected;
-      down = 0;
+    } else if (e.type == penUpEvent && c->down) {
+      u16 i = c->down, old = c->selected;
+      c->down = 0;
       if (hit(c, e.x, e.y) == i) {
         if (is_cell(&c->comp[i - 1])) {
           c->selected = i;
@@ -443,6 +444,29 @@ static void put_image(const u8 *src, s16 x, s16 y, u16 w, u16 h) {
   }
   WinDrawBitmap(b, x, y);
   MemPtrFree(b);
+}
+
+/* The application's own memory. Palm OS gives back what is left when the
+ * application ends, as the chunks belong to it. */
+static void *allocate(u32 size, int clear) {
+  void *p;
+  if (!size || size > 0x100000UL) return 0;
+  p = MemPtrNew(size);
+  if (p && clear) MemSet(p, size, 0);
+  return p;
+}
+
+static void *reallocate(void *old, u32 size) {
+  void *p;
+  u32 keep;
+  if (!old) return allocate(size, 0);
+  if (!size) { MemPtrFree(old); return 0; }
+  p = allocate(size, 0);
+  if (!p) return 0;             /* the old block stays */
+  keep = MemPtrSize(old);
+  MemMove(p, old, keep < size ? keep : size);
+  MemPtrFree(old);
+  return p;
 }
 
 static char *number(char *p, char *end, u32 v, u16 base, int negative, u16 width, char pad) {
@@ -690,8 +714,19 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         if ((u8)a[2]) { draw(c, (u16)(p - c->comp)); box_lines(c); }
       }
       return 0;
+    case 0x0118: /* Lmalloc */
     case 0x051a: /* sLmalloc */
-      return (u32)MemPtrNew(a[0]);
+      return (u32)allocate(a[0], 0);
+    case 0x0119: /* Lcalloc(size) */
+    case 0x051c: /* sLcalloc */
+      return (u32)allocate(a[0], 1);
+    case 0x011a: /* Lrealloc */
+    case 0x051b: /* sLrealloc */
+      return (u32)reallocate((void *)a[0], a[1]);
+    case 0x011b: /* Lfree */
+    case 0x0519: /* sLfree */
+      if (a[0]) MemPtrFree((void *)a[0]);
+      return 0;
     case 0x035b: /* LabelSetLabel(component, text, draw) */
       p = component(c, a[0]);
       if (p) {
