@@ -148,6 +148,7 @@ typedef struct {
   Comp comp[MAXCOMP];
   u16 picture[MAXCOMP];
   u8 *obj[MAXCOMP];
+  char *copy[MAXCOMP];          /* ours, of a label given from the stack */
   Late late;
 } Level;
 
@@ -194,6 +195,7 @@ typedef struct {
    * made good. Programs read and write the fields of its components. */
   u8 *mem;
   u8 *obj[MAXCOMP];
+  char *copy[MAXCOMP];          /* ours, of a label given from the stack */
   u8 dialog, depth, rejected;
   u32 drawer;                   /* DBoxSetDrawCallback */
   Level *level[LEVELS];
@@ -803,6 +805,22 @@ static void restore_screen(Ctx *c, void *saved) {
   else if (c->loaded) draw_all(c);
 }
 
+/* A program may build a label in a local buffer: on CellVic it was on the
+ * screen before the buffer went, here a dialog draws it again later. */
+static const char *keep_label(char **kept, const char *text) {
+  char here;
+  u32 at = (u32)text, sp = (u32)&here;
+  char *copy = 0;
+  if (text && at > sp && at - sp < 0x4000) {
+    u16 n = StrLen(text);
+    copy = MemPtrNew((u32)n + 1);
+    if (copy) MemMove(copy, text, (u32)n + 1);
+  }
+  if (*kept) MemPtrFree(*kept);
+  *kept = copy;
+  return copy ? copy : text;
+}
+
 static void *resource(u32 type, u16 id) {
   void *h = DmGet1Resource(type, id);
   return h ? MemHandleLock(h) : 0;
@@ -846,6 +864,7 @@ static void load_form(Ctx *c) {
     p->type = r[6];
     p->popup = 0;
     p->border = 0;
+    c->copy[i] = 0;
     c->picture[i] = p->type == CANVASC ? be16(r + 16) : 0;
     if (p->type == LABELC) {
       label = be32(r + 16);
@@ -894,6 +913,7 @@ static void push_level(Ctx *c) {
   MemMove(l->comp, c->comp, sizeof(l->comp));
   MemMove(l->picture, c->picture, sizeof(l->picture));
   MemMove(l->obj, c->obj, sizeof(l->obj));
+  MemMove(l->copy, c->copy, sizeof(l->copy));
   l->under = save_screen();
   MemMove(&l->late, &c->late, sizeof(Late));
   c->level[c->depth++] = l;
@@ -910,17 +930,25 @@ static void pop_level(Ctx *c) {
     c->area_down = 0;
   }
   if (c->mem) MemPtrFree(c->mem);
+  {
+    u16 i;
+    for (i = 0; i < c->count; i++)
+      if (c->copy[i]) MemPtrFree(c->copy[i]);
+  }
   c->count = l->count; c->selected = l->selected;
   c->handler = l->handler; c->drawer = l->drawer;
   c->mem = l->mem; c->loaded = l->loaded; c->dialog = l->dialog;
   MemMove(c->comp, l->comp, sizeof(l->comp));
   MemMove(c->picture, l->picture, sizeof(l->picture));
   MemMove(c->obj, l->obj, sizeof(l->obj));
+  MemMove(c->copy, l->copy, sizeof(l->copy));
   MemMove(&c->late, &l->late, sizeof(Late));
   if (l->under) {               /* the components may have new contents */
     u16 i;
     WinRestoreBits(l->under, 0, 0);
-    for (i = 0; i < c->count; i++) draw(c, i);
+    /* a canvas would wipe what the application drew on it, which is back */
+    for (i = 0; i < c->count; i++)
+      if (c->comp[i].type != CANVASC) draw(c, i);
     draw_late(c);
     box_lines(c);
   } else {
@@ -981,11 +1009,13 @@ static u16 timer_due(Ctx *c, s32 *wait) {
 /* Waits for the pen; returns 0 when the application has to stop. */
 static int tap(Ctx *c, s16 *x, s16 *y) {
   PalmEvent e;
+  u8 down = 0;        /* the pen which opened a box may still be on the screen */
   for (;;) {
     EvtGetEvent(&e, -1);
     if (e.type == appStopEvent) { c->stopped = 1; return 0; }
-    if (e.type == penUpEvent) { *x = e.x; *y = e.y; return 1; }
-    if (e.type != penDownEvent) SysHandleEvent(&e);
+    if (e.type == penUpEvent && down) { *x = e.x; *y = e.y; return 1; }
+    if (e.type == penDownEvent) down = 1;
+    else SysHandleEvent(&e);
   }
 }
 
@@ -2740,7 +2770,7 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x035b: /* LabelSetLabel(component, text, draw) */
       p = component(c, a[0]);
       if (p) {
-        p->label = (const char *)a[1];
+        p->label = keep_label(c->copy + (u16)(p - c->comp), (const char *)a[1]);
         if ((u8)a[2]) draw(c, (u16)(p - c->comp));
       }
       return 0;
