@@ -45,6 +45,7 @@ u32 TimGetSeconds(void);
 typedef struct { s16 second, minute, hour, day, month, year, weekday; } DateTimeType;
 void TimSecondsToDateTime(u32 seconds, DateTimeType *dt);
 void WinEraseLine(s16 x1, s16 y1, s16 x2, s16 y2);
+void WinInvertLine(s16 x1, s16 y1, s16 x2, s16 y2);
 u32 TimGetTicks(void);
 u8 WinGetPixel(s16 x, s16 y);
 typedef struct { u8 index, r, g, b; } RGBColor;
@@ -2288,6 +2289,23 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (a[3]) *(u16 *)a[3] = c->space;
       return 0;
     case 0x0414: /* DrawRec(grey, x1, y1, x2, y2, dots, style) */
+      /* EXOR_STYLE: the same call again takes the frame away. The corners
+       * belong to the top and bottom, or they would be inverted twice. */
+      if ((u16)a[6] == 2) {
+        s16 x1 = (s16)a[1], y1 = (s16)a[2], x2 = (s16)a[3], y2 = (s16)a[4];
+        if (c->fill) {
+          Rect q = { x1, y1, x2 - x1 + 1, y2 - y1 + 1 };
+          WinInvertRectangle(&q, 0);
+        } else {
+          WinInvertLine(x1, y1, x2, y1);
+          if (y2 > y1) WinInvertLine(x1, y2, x2, y2);
+          if (y2 > y1 + 1) {
+            WinInvertLine(x1, y1 + 1, x1, y2 - 1);
+            if (x2 > x1) WinInvertLine(x2, y1 + 1, x2, y2 - 1);
+          }
+        }
+        return 0;
+      }
       /* a light grey laid over what is there: shown as a frame */
       if (c->fill == 4 && c->back > 0 && c->back < 8) {
         highlight(c, (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);

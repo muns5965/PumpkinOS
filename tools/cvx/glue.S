@@ -32,6 +32,7 @@
         trapfn WinEraseRectangle, 0xA219, 3
         trapfn WinInvertRectangle, 0xA21A, 3
         trapfn WinDrawLine, 0xA213, 4
+        trapfn WinInvertLine, 0xA216, 4
         trapfn WinSetForeColor, 0xA398, 1
         trapfn WinRGBToIndex, 0xA39E, 2
         trapfn FntCharsWidth, 0xA16B, 3
