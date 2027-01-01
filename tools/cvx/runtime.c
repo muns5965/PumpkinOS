@@ -1752,6 +1752,16 @@ static void missing(Ctx *c, u16 sel) {
   write_memo(c);
 }
 
+/* CellVic programs may read locals they never set (Vexed compares the board
+   with such an array to decide whether blocks fall). On the device the stack
+   there holds old non-zero values, so leave the same below us. */
+static __attribute__((noinline)) void dirty_stack(void) {
+  volatile u32 junk[256];
+  u16 i;
+  for (i = 0; i < 256; i++) junk[i] = 0x01010101UL;
+  (void)junk[0];
+}
+
 u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   {
     u32 result;
@@ -1883,7 +1893,10 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       draw_all(c);
       return 0;
     case 0x0312: /* FormDispatchEvent */
-      if (c->handler) ((s32 (*)(u32))c->handler)(a[0]);
+      if (c->handler) {
+        dirty_stack();
+        ((s32 (*)(u32))c->handler)(a[0]);
+      }
       return 0;
     case 0x0313: /* FormFree */
       if (c->depth) {
@@ -1916,7 +1929,10 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         draw_all(c);
         for (;;) {
           event_get(c, &ev);
-          if (c->handler) ((s32 (*)(CvEvent *))c->handler)(&ev);
+          if (c->handler) {
+            dirty_stack();
+            ((s32 (*)(CvEvent *))c->handler)(&ev);
+          }
           if (ev.type == DBOXCLOSEEVENT || ev.type == APPSTOPEVENT) break;
         }
         return 0;
@@ -2247,6 +2263,45 @@ static void patch_calls(u8 *image, u32 text_size, u32 trampoline) {
   }
 }
 
+/* PumpkinOS clears the locals which "link.w a6,#-n" allocates. CellVic does
+ * not, and programs lean on what is left there (Vexed). In the program that
+ * instruction becomes "bsr.w" to a stub below the image which does the same
+ * without clearing. Functions too far from the stubs keep the instruction. */
+#define LINKS 48
+#define STUB 12
+
+static u16 link_size(const u8 *s) {
+  u16 d;
+  if (s[0] != 0x4e || s[1] != 0x56) return 0;
+  d = be16(s + 2);
+  return (d >= 0xc000 && !(d & 1)) ? d : 0;
+}
+
+static void keep_locals(u8 *image, u32 text_size) {
+  u16 sizes[LINKS], n = 0, k, d;
+  u32 i;
+  u8 *stubs = (u8 *)((u32)image - (u32)LINKS * STUB);
+  for (i = 0; i + 4 <= text_size && i < 0x8000UL - LINKS * STUB - 2; i += 2) {
+    u8 *s = (u8 *)((u32)image + i);
+    if (!(d = link_size(s))) continue;
+    for (k = 0; k < n && sizes[k] != d; k++) ;
+    if (k == n) {
+      u16 *t;
+      if (n == LINKS) continue;
+      sizes[n++] = d;
+      t = (u16 *)((u32)stubs + (u32)k * STUB);
+      t[0] = 0x2057;            /* movea.l (sp),a0 */
+      t[1] = 0x2e8e;            /* move.l a6,(sp) */
+      t[2] = 0x2c4f;            /* movea.l sp,a6 */
+      t[3] = 0x4fef;            /* lea d(sp),sp */
+      t[4] = d;
+      t[5] = 0x4ed0;            /* jmp (a0) */
+    }
+    *(u16 *)s = 0x6100;         /* bsr.w */
+    *(u16 *)(s + 2) = (u16)((u32)stubs + (u32)k * STUB - ((u32)s + 2));
+  }
+}
+
 static void run(void) {
   const u32 *meta = resource(0x4356586dUL /* CVXm */, 1000);
   const u8 *program = resource(0x43565874UL /* CVXt */, 1000);
@@ -2264,8 +2319,9 @@ static void run(void) {
   text_relocs = meta[3] / 8;
   relocs = text_relocs + meta[4] / 8;
   c = MemPtrNew(sizeof(Ctx));
-  image = MemPtrNew(total);
+  image = MemPtrNew(total + (u32)LINKS * STUB);
   if (!c || !image) return;
+  image = (u8 *)((u32)image + (u32)LINKS * STUB);
   MemSet(c, sizeof(Ctx), 0);
   MemSet(image, total, 0);
   MemMove(image, program, load_size);
@@ -2287,6 +2343,7 @@ static void run(void) {
   *(u16 *)(c->trampoline + 6) = 0x4ef9; /* jmp cvdisp */
   *(u32 *)(c->trampoline + 8) = (u32)&cvdisp;
   patch_calls(image, text_size, (u32)c->trampoline);
+  keep_locals(image, text_size);
 
   /* An empty Palm form under everything, so that the system has one. */
   palm_form = FrmNewForm(1000, 0, 0, 0, 160, 160, 0, 0, 0, 0);
@@ -2312,7 +2369,7 @@ static void run(void) {
   }
   if (c->mem) MemPtrFree(c->mem);
   if (palm_form) FrmDeleteForm(palm_form);
-  MemPtrFree(image);
+  MemPtrFree((u8 *)((u32)image - (u32)LINKS * STUB));
   MemPtrFree(c);
 }
 
