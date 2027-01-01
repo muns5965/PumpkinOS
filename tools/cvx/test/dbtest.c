@@ -35,6 +35,7 @@ DB(DBMGetCategoryOfRecord, 26)
 DB(DBMSetCategoryOfRecord, 29)
 DB(DBMCloseScan, 30)
 DB(DBMGetNextRecordId, 31)
+STUB(DBMGetNextRecordIdWithJump, 6, 88)
 DB(DBMGetNumResultsOfScan, 32)
 DB(DBMOpenSearchScanTable, 37)
 DB(DBMOpenSeqScanCategory, 38)
@@ -51,7 +52,7 @@ STUB(EventGet, 6, 1)
 F(1, 101) F(2, 102) F(3, 103) F(4, 104) F(5, 105) F(6, 106) F(7, 107) F(8, 108)
 F(9, 109) F(10, 110) F(11, 111) F(12, 112) F(13, 113) F(14, 114) F(15, 115)
 F(16, 116) F(17, 117) F(18, 118) F(19, 119) F(20, 120) F(21, 121) F(22, 122)
-F(23, 123) F(24, 124) F(25, 125)
+F(23, 123) F(24, 124) F(25, 125) F(26, 126)
 STUB(Passed1, 7, 90)
 STUB(Passed2, 7, 91)
 #define CHECK(n, cond) do { if (!(cond)) F##n(); } while (0)
@@ -146,6 +147,18 @@ static void second_run(u32 table) {
   cat = 0;
   CHECK(22, DBMGetCategoryOfRecord(scan, rec, &cat) == 0 && cat == 1);
   CHECK(21, DBMGetNextRecordId(scan, &rec, &n, 0L) == -1053);
+  /* a jump of one from the start is the first record; clearing a field
+   * that is not there succeeds */
+  {
+    u32 jump = 0;
+    FieldDataInfo list[4];
+    CHECK(26, DBMOpenSeqScanTable(table, 1L, 0L, 0L, &jump) == 0);
+    CHECK(26, DBMGetNextRecordIdWithJump(jump, 1L, &rec, &n, list) == 0 && n == 2 &&
+                  list[0].id == 1 && list[1].id == 2);
+    expect(jump, rec, "어린 왕자", 7000);
+    CHECK(26, DBMDeleteFieldContent(jump, rec, 9L) == 0);
+    DBMCloseScan(jump);
+  }
   /* without its category a record stays, and so does the other one */
   CHECK(23, DBMDropCategory(table, 1L) == 0);
   CHECK(23, DBMGetNumRecordsTable(table, &count) == 0 && count == 2);

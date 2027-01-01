@@ -40,7 +40,7 @@ def main(code_path, cvx_path, prc_path):
         kind, ident, size, off = struct.unpack_from('>HHII', res, at)
         if not kind:
             break
-        if kind == 50:
+        if kind in (50, 52):        # 52: dialog boxes, laid out like forms
             forms.append((ident, res[off:off + size]))
         if kind == 55:
             pictures.append((ident, res[off:off + size]))

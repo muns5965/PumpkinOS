@@ -61,6 +61,8 @@ extern void cvdisp(void);
 
 #define penDownEvent 1
 #define penUpEvent 2
+#define keyDownEvent 4
+#define commandKeyMask 0x0008
 #define appStopEvent 22
 typedef struct { s16 type; u8 penDown, tapCount; s16 x, y; u8 data[16]; } PalmEvent;
 
@@ -77,8 +79,19 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define BUTTONC 1
 #define POPUPTRIGGERC 2
 #define PUSHBUTTONC 5
+#define DBOXTRIGGERC 3
+#define RADIOBUTTONC 4
+#define CHECKBOXC 7
+#define FIELDEDITC 8
+#define REPEATBUTTONC 9
+#define SCROLLBARC 10
 #define LABELC 11
 #define CANVASC 12
+#define TABLEC 14
+#define DBOXCLOSEEVENT 27
+#define SCROLLBAREVENT 35
+#define TABLESELECTEVENT 38
+#define LEVELS 4                /* a form and the dialogs over it */
 
 #define MAXCOMP 112
 #define QUEUE 8
@@ -96,6 +109,17 @@ typedef struct {
   const char *label;
 } Comp;
 
+/* what is put aside while a dialog is over a form */
+typedef struct {
+  u16 count, selected;
+  u32 handler, drawer;
+  u8 *mem;
+  u8 loaded, dialog;
+  Comp comp[MAXCOMP];
+  u16 picture[MAXCOMP];
+  u8 *obj[MAXCOMP];
+} Level;
+
 typedef struct {
   u8 trampoline[12];
   u8 *image;
@@ -105,15 +129,23 @@ typedef struct {
   u16 down;                     /* component index + 1 under the pen */
   u8 *window;                   /* 4 bit drawing buffer, 0 for the screen */
   u16 fill;                     /* SetPatternFill: rectangles are filled */
+  u16 back, border, space;      /* and what SetPatternFill4 says with it */
   u16 window_w, window_h;
   u8 stopped, loaded;
   CvDb cvdb;
-  struct { u16 type, object, data; } queue[QUEUE];
+  struct { u16 type, object, data, more; } queue[QUEUE];
   u16 popup;                    /* component index + 1 set by PopupSetList */
   const char *const *items;
   u16 nitems, preset;
   Comp comp[MAXCOMP];
   u16 picture[MAXCOMP];         /* picture resource of a component, or 0 */
+  /* The form as the program sees it: the resource, copied, with its pointers
+   * made good. Programs read and write the fields of its components. */
+  u8 *mem;
+  u8 *obj[MAXCOMP];
+  u8 dialog, depth, rejected;
+  u32 drawer;                   /* DBoxSetDrawCallback */
+  Level *level[LEVELS];
   struct { u32 due, period; u8 active, periodic; } timer[TIMERS];
   u32 app_id;
   const char *name;
@@ -128,6 +160,7 @@ static u32 be32(const u8 *p) { return *(const u32 *)p; }
 static void post(Ctx *c, u16 type, u16 object, u16 data) {
   u16 next = (c->tail + 1) % QUEUE;
   if (next == c->head) return;
+  c->queue[c->tail].more = 0;
   c->queue[c->tail].type = type;
   c->queue[c->tail].object = object;
   c->queue[c->tail].data = data;
@@ -184,10 +217,80 @@ static int put_picture(const Comp *p, u16 id) {
   return 1;
 }
 
+/* text in a region: 0 left, 1 centre, 2 right; what does not fit is cut off */
+static void aligned(const char *t, s16 l, s16 top, s16 r, u16 align) {
+  s16 len, w;
+  if (!t || !*t) return;
+  len = StrLen(t);
+  while (len > 0 && (w = FntCharsWidth(t, len)) > r - l + 1) len--;
+  if (len <= 0) return;
+  if (align == 1) l += (r - l + 1 - w) / 2;
+  else if (align == 2) l = r + 1 - w;
+  WinDrawChars(t, len, l, top);
+}
+
+static s16 width_of(const u8 *o, u16 col) { return o[26 + col]; }
+static u16 table_rows(const u8 *o) { return be16(o + 16); }
+static u16 table_cols(const u8 *o) {
+  u16 n = be16(o + 22);
+  return n > 10 ? 10 : n;
+}
+
+static void cell_region(const u8 *o, u16 row, u16 col, u8 *r) {
+  s16 x = o[2], y = o[3] + (s16)row * o[36];
+  u16 k;
+  for (k = 0; k < col; k++) x += width_of(o, k);
+  r[0] = (u8)x;
+  r[1] = (u8)y;
+  r[2] = (u8)(x + width_of(o, col) - 1);
+  r[3] = (u8)(y + o[36] - 1);
+}
+
+typedef void (*TableDrawer)(u8 *table, u32 row, u32 col, u8 *region);
+
+/* the program draws the cells itself */
+static void draw_table(u8 *o) {
+  u16 row, col, rows = table_rows(o), cols = table_cols(o);
+  TableDrawer fn = (TableDrawer)be32(o + 40);
+  u8 r[4];
+  if (!fn || !o[36]) return;
+  for (row = 0; row < rows && row < 32; row++) {
+    for (col = 0; col < cols; col++) {
+      cell_region(o, row, col, r);
+      if (r[1] > 159) return;
+      fn(o, row, col, r);
+    }
+  }
+}
+
+/* data: Start, End, TotalRows, PageScrollSize from 18 on */
+static u32 mul(u16 a, u16 b);
+
+static void draw_scrollbar(const u8 *o) {
+  s16 l = o[2], t = o[3], r = o[4], b = o[5], mid = (l + r) / 2, i;
+  u16 start = be16(o + 18), total = be16(o + 22), page = be16(o + 24);
+  frame(l, t, r, b);
+  for (i = 0; i < 3; i++) {
+    WinDrawLine(mid - i, t + 2 + i, mid + i, t + 2 + i);
+    WinDrawLine(mid - i, b - 2 - i, mid + i, b - 2 - i);
+  }
+  if (total > page && page && b - t > 20) {
+    s16 room = b - t - 13, at = 0, size = 0;
+    u32 part = 0, whole = total;
+    /* no 32 bit division: counted up */
+    for (part = 0; part + whole <= mul(start, room); part += whole) at++;
+    for (part = 0; part + whole <= mul(page, room); part += whole) size++;
+    if (size < 4) size = 4;
+    if (at + size > room) at = room - size;
+    for (i = l + 2; i <= r - 2; i++) WinDrawLine(i, t + 7 + at, i, t + 6 + at + size);
+  }
+}
+
 static void draw(Ctx *c, u16 i) {
   Comp *p = &c->comp[i];
+  u8 *o = c->obj[i];
   s16 y;
-  if (!p->visible || p->type == 0) return;
+  if (!o || !o[8] || p->type == 0) return;
   y = p->top + (p->bottom - p->top + 1 - 11) / 2;
   erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
   if (put_picture(p, c->picture[i])) {
@@ -198,9 +301,41 @@ static void draw(Ctx *c, u16 i) {
     text(p->label, p->left, p->right, p->top + 1, 0);
     return;
   }
+  if (p->type == TABLEC) {
+    draw_table(o);
+    return;
+  }
+  if (p->type == SCROLLBARC) {
+    draw_scrollbar(o);
+    return;
+  }
+  if (p->type == FIELDEDITC) {  /* Buffer at 22 */
+    const char *t = (const char *)be32(o + 22);
+    if (p->border) frame(p->left, p->top, p->right, p->bottom);
+    {                           /* the end of a long text stays in sight */
+      s16 room = p->right - p->left - 4, w;
+      while (t && *t && (w = FntCharsWidth(t, StrLen(t))) > room) t += (u8)*t >= 0x81 && t[1] ? 2 : 1;
+      aligned(t, p->left + 2, y, p->right - 2, 0);
+      if (o[9]) {               /* the cursor */
+        w = t && *t ? FntCharsWidth(t, StrLen(t)) : 0;
+        WinDrawLine(p->left + 2 + w, y, p->left + 2 + w, y + 10);
+      }
+    }
+    return;
+  }
+  if (p->type == CHECKBOXC || p->type == RADIOBUTTONC) {
+    s16 l = p->left, t = y + 1;
+    frame(l, t, l + 8, t + 8);
+    if (o[10]) {
+      WinDrawLine(l + 2, t + 2, l + 6, t + 6);
+      WinDrawLine(l + 6, t + 2, l + 2, t + 6);
+    }
+    aligned(p->label, l + 11, y, p->right, 0);
+    return;
+  }
   if (p->border || is_cell(p)) frame(p->left, p->top, p->right, p->bottom);
   text(p->label, p->left + 1, p->right, y, 1);
-  if (i + 1 == c->selected) invert_inside(p);
+  if (i + 1 == c->selected || (p->type == PUSHBUTTONC && o[10])) invert_inside(p);
 }
 
 /* The cells have no border on the CellVic; thick lines every third cell are
@@ -218,7 +353,21 @@ static void box_lines(Ctx *c) {
 
 static void draw_all(Ctx *c) {
   u16 i;
-  erase(0, 0, 160, 160);
+  if (!c->mem) return;
+  if (c->dialog) {              /* the region at 4, the title at 16 */
+    const u8 *m = c->mem;
+    const char *title = (const char *)be32(m + 16);
+    erase(m[4], m[5], m[6] - m[4] + 1, m[7] - m[5] + 1);
+    frame(m[4], m[5], m[6], m[7]);
+    if (title) {
+      aligned(title, m[4] + 3, m[5] + 2, m[6] - 3, 1);
+      WinDrawLine(m[4], m[5] + 14, m[6], m[5] + 14);
+    }
+  } else {
+    erase(0, 0, 160, 160);
+  }
+  /* the dialog's own callback paints the background: the components go on it */
+  if (c->dialog && c->drawer) ((void (*)(void))c->drawer)();
   for (i = 0; i < c->count; i++) draw(c, i);
   box_lines(c);
 }
@@ -228,34 +377,104 @@ static void *resource(u32 type, u16 id) {
   return h ? MemHandleLock(h) : 0;
 }
 
+static u16 comp_size(u8 type) {
+  switch (type) {
+    case LABELC: case CANVASC: return 24;
+    case FIELDEDITC: case TABLEC: return 52;
+    case 16 /* TEXTFIELDC */: return 28;
+  }
+  return 32;
+}
+
 static void load_form(Ctx *c) {
-  const u8 *f = c->form, *r = f + 48;
-  u16 i, n = be16(f + 34);
+  const u8 *f = c->form;
+  u16 i, n = be16(f + 34), at = 48, size = (u16)MemPtrSize((void *)f);
+  u8 *m, *last = 0;
   if (n > MAXCOMP) n = MAXCOMP;
+  if (c->mem) MemPtrFree(c->mem);
+  c->mem = m = MemPtrNew(size);
+  c->count = 0;
+  c->selected = 0;
+  c->drawer = 0;
+  if (!m) return;
+  MemMove(m, f, size);
+  {                             /* the title: offset and length in the file */
+    u16 off = be16(m + 16);
+    *(u32 *)(m + 16) = off && off < size ? (u32)m + off : 0;
+  }
   for (i = 0; i < n; i++) {
     Comp *p = &c->comp[i];
+    u8 *r = m + at;
     u32 label = 0;
+    u16 length = comp_size(r[6]);
+    if (at + length > size) break;
+    c->obj[i] = r;
     p->id = be16(r);
     p->left = r[2]; p->top = r[3]; p->right = r[4]; p->bottom = r[5];
     p->type = r[6];
-    p->visible = r[8];
     p->popup = 0;
     p->border = 0;
     c->picture[i] = p->type == CANVASC ? be16(r + 16) : 0;
     if (p->type == LABELC) {
       label = be32(r + 16);
-    } else if (p->type == BUTTONC || p->type == POPUPTRIGGERC || p->type == PUSHBUTTONC) {
+      if (label >= size) label = 0;
+      if (label) *(u32 *)(r + 16) = (u32)m + label;
+    } else if (p->type == BUTTONC || p->type == POPUPTRIGGERC || p->type == PUSHBUTTONC ||
+               p->type == DBOXTRIGGERC || p->type == REPEATBUTTONC || p->type == CHECKBOXC ||
+               p->type == RADIOBUTTONC) {
       p->border = r[16];
       label = be32(r + 20);
+      if (label >= size) label = 0;
+      if (label) *(u32 *)(r + 20) = (u32)m + label;
       if (p->type == BUTTONC) c->picture[i] = be16(r + 24);
       p->popup = be16(r + 26);
+    } else if (p->type == FIELDEDITC) {
+      p->border = 1;
+      *(u32 *)(r + 22) = 0;     /* the program gives the buffer */
+      *(u16 *)(r + 20) = 0;
+    } else if (p->type == TABLEC) {
+      *(u32 *)(r + 40) = 0;
+      *(u32 *)(r + 44) = 0;
+      *(u32 *)(r + 48) = 0;
     }
-    p->label = label ? (const char *)f + label : 0;
-    r += p->type == LABELC ? 24 : 32;
+    p->label = label ? (const char *)m + label : 0;
+    *(u32 *)(r + 12) = 0;
+    if (last) *(u32 *)(last + 12) = (u32)r;
+    last = r;
+    at += length;
+    c->count = i + 1;
   }
-  c->count = n;
-  c->selected = 0;
   c->loaded = 1;
+}
+
+/* a dialog goes over what is shown; FormFree brings that back */
+static void push_level(Ctx *c) {
+  Level *l = MemPtrNew(sizeof(Level));
+  if (!l) return;
+  l->count = c->count; l->selected = c->selected;
+  l->handler = c->handler; l->drawer = c->drawer;
+  l->mem = c->mem; l->loaded = c->loaded; l->dialog = c->dialog;
+  MemMove(l->comp, c->comp, sizeof(l->comp));
+  MemMove(l->picture, c->picture, sizeof(l->picture));
+  MemMove(l->obj, c->obj, sizeof(l->obj));
+  c->level[c->depth++] = l;
+  c->mem = 0;
+  c->handler = 0;
+}
+
+static void pop_level(Ctx *c) {
+  Level *l = c->level[--c->depth];
+  if (c->mem) MemPtrFree(c->mem);
+  c->count = l->count; c->selected = l->selected;
+  c->handler = l->handler; c->drawer = l->drawer;
+  c->mem = l->mem; c->loaded = l->loaded; c->dialog = l->dialog;
+  MemMove(c->comp, l->comp, sizeof(l->comp));
+  MemMove(c->picture, l->picture, sizeof(l->picture));
+  MemMove(c->obj, l->obj, sizeof(l->obj));
+  MemPtrFree(l);
+  c->popup = 0;
+  c->down = 0;
+  draw_all(c);
 }
 
 /* Palm has 100 ticks a second. Without libgcc the division is done by hand. */
@@ -374,14 +593,103 @@ static void message(Ctx *c, const char *caption, const char *msg) {
   if (c->loaded) draw_all(c);
 }
 
+static int pressable(u8 t) {
+  return (t >= BUTTONC && t <= PUSHBUTTONC) || t == CHECKBOXC || t == FIELDEDITC ||
+         t == REPEATBUTTONC || t == SCROLLBARC || t == TABLEC;
+}
+
 static u16 hit(Ctx *c, s16 x, s16 y) {
   u16 i;
   for (i = c->count; i > 0; i--) {
     const Comp *p = &c->comp[i - 1];
-    if (p->visible && (p->type == BUTTONC || p->type == POPUPTRIGGERC || p->type == PUSHBUTTONC) &&
+    if (c->obj[i - 1][8] && pressable(p->type) &&
         x >= p->left && x <= p->right && y >= p->top && y <= p->bottom) return i;
   }
   return 0;
+}
+
+/* one field at a time has the keys: component index + 1, or none */
+static void focus(Ctx *c, u16 which) {
+  u16 i;
+  for (i = 0; i < c->count; i++) {
+    u8 on = i + 1 == which && c->comp[i].type == FIELDEDITC;
+    if (c->comp[i].type == FIELDEDITC && c->obj[i][9] != on) {
+      c->obj[i][9] = on;
+      draw(c, i);
+    }
+  }
+}
+
+/* A key for the field which has them. Korean arrives as whole syllables and
+ * backspaces which take the one being put together back. */
+static int field_key(Ctx *c, u16 chr) {
+  u16 i, len, max, last, at;
+  u8 *o = 0, *t;
+  for (i = 0; i < c->count; i++)
+    if (c->comp[i].type == FIELDEDITC && c->obj[i][9] && c->obj[i][8]) { o = c->obj[i]; break; }
+  if (!o) return 0;
+  max = be16(o + 18);
+  t = (u8 *)be32(o + 22);
+  if (!t) return 0;
+  len = StrLen((const char *)t);
+  if (chr == 8) {
+    if (c->rejected) {          /* it takes back one which did not fit */
+      c->rejected--;
+    } else if (len) {
+      for (at = 0, last = 0; at < len; at += t[at] >= 0x81 && at + 1 < len ? 2 : 1) last = at;
+      t[last] = 0;
+    }
+  } else if (chr >= 32) {
+    u16 n = chr > 255 ? 2 : 1;
+    if (len + n > max) {        /* the buffer is one longer than max */
+      c->rejected++;
+    } else {
+      c->rejected = 0;
+      if (n == 2) t[len] = chr >> 8;
+      t[len + n - 1] = (u8)chr;
+      t[len + n] = 0;
+    }
+  } else {
+    return 0;
+  }
+  *(u16 *)(o + 20) = StrLen((const char *)t);
+  draw(c, i);
+  return 1;
+}
+
+static int pressed_look(u8 t) { return t == BUTTONC || t == POPUPTRIGGERC || t == DBOXTRIGGERC || t == REPEATBUTTONC; }
+
+/* the row and column under the pen: event data and the offsets in it */
+static void table_tap(Ctx *c, const u8 *o, u16 id, s16 x, s16 y) {
+  u16 row, col, cols = table_cols(o);
+  u8 r[4];
+  if (!o[36]) return;
+  for (row = 0; row < table_rows(o) && row < 32; row++) {
+    for (col = 0; col < cols; col++) {
+      cell_region(o, row, col, r);
+      if (x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]) {
+        u16 tail = c->tail;
+        post(c, TABLESELECTEVENT, id, (u16)(row << 8 | col));
+        if (tail != c->tail) c->queue[tail].more = (u16)((x - r[0]) << 8 | (y - r[1]));
+        return;
+      }
+    }
+  }
+}
+
+/* a page up or down; the program moves its table when it hears of it */
+static void scroll_tap(Ctx *c, u8 *o, u16 id, s16 y) {
+  s16 start = (s16)be16(o + 18), total = (s16)be16(o + 22), page = (s16)be16(o + 24);
+  u16 tail = c->tail;
+  if (page <= 0) return;
+  start += y < (o[3] + o[5]) / 2 ? -page : page;
+  if (start > total - page) start = total - page;
+  if (start < 0) start = 0;
+  if (start == (s16)be16(o + 18)) return;
+  *(u16 *)(o + 18) = start;
+  *(u16 *)(o + 20) = start + page - 1;
+  post(c, SCROLLBAREVENT, id, (u16)start);
+  if (tail != c->tail) c->queue[tail].more = (u16)(start + page - 1);
 }
 
 static int event_get(Ctx *c, CvEvent *out) {
@@ -393,6 +701,7 @@ static int event_get(Ctx *c, CvEvent *out) {
       out->type = c->queue[c->head].type;
       out->object = c->queue[c->head].object;
       out->data = c->queue[c->head].data;
+      *(u16 *)out->rest = c->queue[c->head].more;
       c->head = (c->head + 1) % QUEUE;
       return 1;
     }
@@ -408,8 +717,11 @@ static int event_get(Ctx *c, CvEvent *out) {
     }
     if (e.type == appStopEvent) {
       c->stopped = 1;
+    } else if (e.type == keyDownEvent && !(*(u16 *)(e.data + 4) & commandKeyMask) &&
+               field_key(c, *(u16 *)e.data)) {
+      continue;
     } else if (e.type == penDownEvent && (c->down = hit(c, e.x, e.y)) != 0) {
-      if (!is_cell(&c->comp[c->down - 1])) invert_inside(&c->comp[c->down - 1]);
+      if (pressed_look(c->comp[c->down - 1].type)) invert_inside(&c->comp[c->down - 1]);
     } else if ((e.type == penDownEvent || (e.type == penUpEvent && !c->down)) &&
                e.x >= 0 && e.x < 160 && e.y >= 0 && e.y < 160) {
       /* outside the components: the program gets the pen itself */
@@ -422,10 +734,22 @@ static int event_get(Ctx *c, CvEvent *out) {
           c->selected = i;
           if (old) draw(c, old - 1);
         }
-        post(c, COMPONENTSELECTEVENT, c->comp[i - 1].id, (u16)(e.x << 8 | e.y));
+        u8 *o = c->obj[i - 1];
+        u16 type = c->comp[i - 1].type;
+        if (type == TABLEC) {
+          table_tap(c, o, c->comp[i - 1].id, e.x, e.y);
+        } else if (type == SCROLLBARC) {
+          scroll_tap(c, o, c->comp[i - 1].id, e.y);
+        } else {
+          if (type == CHECKBOXC) o[10] = !o[10];
+          if (type == FIELDEDITC) focus(c, i);
+          post(c, COMPONENTSELECTEVENT, c->comp[i - 1].id, (u16)(e.x << 8 | e.y));
+        }
       }
-      draw(c, i - 1);
-      box_lines(c);
+      if (c->comp[i - 1].type != TABLEC) {
+        draw(c, i - 1);
+        box_lines(c);
+      }
     } else {
       SysHandleEvent(&e);
     }
@@ -433,9 +757,16 @@ static int event_get(Ctx *c, CvEvent *out) {
 }
 
 static Comp *component(Ctx *c, u32 handle) {
-  u16 i, id = (u16)handle;
+  u16 i;
   for (i = 0; i < c->count; i++)
-    if (c->comp[i].id == id) return &c->comp[i];
+    if ((u32)c->obj[i] == handle) return &c->comp[i];
+  return 0;
+}
+
+static u16 index_of(Ctx *c, u32 id) {   /* component index + 1 */
+  u16 i;
+  for (i = 0; i < c->count; i++)
+    if (c->comp[i].id == (u16)id) return i + 1;
   return 0;
 }
 
@@ -810,6 +1141,15 @@ static void write_memo(Ctx *c) {
   MemPtrFree(text);
 }
 
+/* A grey highlight on a black and white screen: a frame, so that the text
+ * under it stays readable. */
+static void shade(s16 x1, s16 y1, s16 x2, s16 y2) {
+  WinDrawLine(x1, y1, x2, y1);
+  WinDrawLine(x1, y2, x2, y2);
+  WinDrawLine(x1, y1, x1, y2);
+  WinDrawLine(x2, y1, x2, y2);
+}
+
 static void missing(Ctx *c, u16 sel) {
   u16 i;
   for (i = 0; i < c->nmissing; i++) {
@@ -839,6 +1179,11 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0455: plain = 0x0414; break; /* DrawRec */
     case 0x0456: plain = 0x0415; break; /* DrawCircle */
     case 0x0457: plain = 0x0416; break; /* DrawEllipse */
+  }
+  /* a light grey rectangle is laid over text already drawn, as a highlight */
+  if (sel == 0x0454 && !c->window && (u16)a[0] > 0 && (u16)a[0] < 8) {
+    shade((s16)a[1], (s16)a[2], (s16)a[1] + (s16)a[3] - 1, (s16)a[2] + (s16)a[4] - 1);
+    return 0;
   }
   if (plain) {
     sel = plain;
@@ -897,6 +1242,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         if (f) c->form = f;     /* an unknown id keeps the present one */
       }
       c->down = 0;
+      c->dialog = 0;
       load_form(c);
       return 1;
     case 0x0310: /* FormSetEventHandler */
@@ -909,12 +1255,164 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (c->handler) ((s32 (*)(u32))c->handler)(a[0]);
       return 0;
     case 0x0313: /* FormFree */
-      c->count = 0;
-      c->loaded = 0;
-      c->handler = 0;
+      if (c->depth) {
+        pop_level(c);
+      } else {
+        c->count = 0;
+        c->loaded = 0;
+        c->handler = 0;
+      }
       return 0;
-    case 0x0314: /* FormGetComponentPtr: the program only passes it back */
-      return 0x10000UL | (u16)a[0];
+    case 0x0314: /* FormGetComponentPtr */
+      {
+        u16 i = index_of(c, a[0]);
+        return i ? (u32)c->obj[i - 1] : 0;
+      }
+    case 0x036b: /* DBoxNew(id) */
+      {
+        const u8 *f = resource(0x43565866UL /* CVXf */, (u16)a[0]);
+        if (!f || c->depth >= LEVELS) return 0;
+        push_level(c);
+        c->form = f;
+        c->dialog = 1;
+        c->down = 0;
+        load_form(c);
+        return 1;
+      }
+    case 0x036a: /* DBoxDo(id): its own loop until the dialog is closed */
+      {
+        CvEvent ev;
+        draw_all(c);
+        for (;;) {
+          event_get(c, &ev);
+          if (c->handler) ((s32 (*)(CvEvent *))c->handler)(&ev);
+          if (ev.type == DBOXCLOSEEVENT || ev.type == APPSTOPEVENT) break;
+        }
+        return 0;
+      }
+    case 0x0726: /* DBoxSetDrawCallback(function) */
+      c->drawer = a[0];
+      return 0;
+    case 0x0524: /* EventPutDBoxCloseEvent */
+      post(c, DBOXCLOSEEVENT, 0, 0);
+      return 0;
+    case 0x0602: /* EventPut(event) */
+      {
+        const CvEvent *ev = (const CvEvent *)a[0];
+        u16 tail = c->tail;
+        if (!ev) return 0;
+        post(c, (u16)ev->type, ev->object, ev->data);
+        if (tail != c->tail) c->queue[tail].more = *(const u16 *)ev->rest;
+        return 1;
+      }
+    case 0x0365: /* TableSetDrawCallback(table, function) */
+      p = component(c, a[0]);
+      if (p && p->type == TABLEC) {
+        *(u32 *)(c->obj[p - c->comp] + 40) = a[1];
+        draw(c, (u16)(p - c->comp));
+      }
+      return 0;
+    case 0x0632: /* TableGetRegion(table, row, column, region) */
+      p = component(c, a[0]);
+      if (!p || p->type != TABLEC || !a[3] || (u8)a[2] >= 10) return 0;
+      cell_region(c->obj[p - c->comp], (u8)a[1], (u8)a[2], (u8 *)a[3]);
+      return 1;
+    case 0x0525: /* TableInvCell(id, row, column, left, top, width, height) */
+      {
+        u16 i = index_of(c, a[0]);
+        u8 r[4];
+        Rect q;
+        if (!i || c->comp[i - 1].type != TABLEC || (u8)a[2] >= 10) return 0;
+        cell_region(c->obj[i - 1], (u8)a[1], (u8)a[2], r);
+        q.x = r[0] + (signed char)a[3];
+        q.y = r[1] + (signed char)a[4];
+        q.w = r[2] - r[0] + 1 + (signed char)a[5];
+        q.h = r[3] - r[1] + 1 + (signed char)a[6];
+        WinInvertRectangle(&q, 0);
+        return 0;
+      }
+    case 0x040d: /* InvRec(x, y, width, height) */
+      {
+        Rect q = { (s16)a[0], (s16)a[1], (s16)a[2], (s16)a[3] };
+        WinInvertRectangle(&q, 0);
+        return 0;
+      }
+    case 0x0725: /* FontShrinkDrawString(region, text, align) */
+      {
+        const u8 *r = (const u8 *)a[0];
+        if (r) aligned((const char *)a[1], r[0], r[1] + (r[3] - r[1] + 1 - 11) / 2, r[2], (u8)a[2]);
+        return 0;
+      }
+    case 0x063d: /* FMGetStringWidth(text) */
+      return a[0] ? FntCharsWidth((const char *)a[0], StrLen((const char *)a[0])) : 0;
+    case 0x0651: /* ComponentSetVisible(component, draw) */
+    case 0x0652: /* ComponentSetInvisible(component, clear) */
+      p = component(c, a[0]);
+      if (p) {
+        u16 i = (u16)(p - c->comp);
+        c->obj[i][8] = sel == 0x0651;
+        if ((u8)a[1]) {
+          if (sel == 0x0651) draw(c, i);
+          else erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
+        }
+      }
+      return 0;
+    case 0x0650: /* ComponentIsVisible(component) */
+      p = component(c, a[0]);
+      return p ? c->obj[p - c->comp][8] : 0;
+    case 0x0339: /* CheckBoxSelectOn */
+    case 0x033a: /* CheckBoxSelectOff */
+    case 0x0332: /* PushButtonSelectOn */
+      p = component(c, a[0]);
+      if (p) {
+        c->obj[p - c->comp][10] = sel != 0x033a;
+        draw(c, (u16)(p - c->comp));
+      }
+      return 0;
+    case 0x033f: /* FieldEditSetBuffer(field, buffer, size) */
+      p = component(c, a[0]);
+      if (p && p->type == FIELDEDITC) {
+        u8 *o = c->obj[p - c->comp];
+        *(u16 *)(o + 18) = (u16)a[2];
+        *(u16 *)(o + 20) = a[1] ? StrLen((const char *)a[1]) : 0;
+        *(u32 *)(o + 22) = a[1];
+        draw(c, (u16)(p - c->comp));
+      }
+      return 0;
+    case 0x0638: /* FormSetFocus(id) */
+      focus(c, index_of(c, a[0]));
+      return 1;
+    case 0x035d: /* ComponentFocusOn(component) */
+    case 0x035e: /* ComponentFocusOff(component) */
+      p = component(c, a[0]);
+      focus(c, p && sel == 0x035d ? (u16)(p - c->comp) + 1 : 0);
+      return 0;
+    case 0x0566: /* FieldEditSetCursorToRear: the cursor is always there */
+    case 0x0639: /* FMSetFont: one font here */
+    case 0x0529: /* SetRepeatKeyPeriod */
+    case 0x077b: /* SystemSoundOn */
+      return 0;
+    case 0x0520: { /* ConvDateString(text, year, month, day) */
+      u32 parts[3];
+      parts[0] = (u16)a[1];
+      parts[1] = (u16)a[2];
+      parts[2] = (u16)a[3];
+      if (a[0]) format((char *)a[0], 11, "%d/%02d/%02d", parts);
+      return 0;
+    }
+    case 0x056c: /* FieldEditBufferRefresh(field) */
+      p = component(c, a[0]);
+      if (p && p->type == FIELDEDITC) {
+        u8 *o = c->obj[p - c->comp];
+        *(u16 *)(o + 20) = be32(o + 22) ? StrLen((const char *)be32(o + 22)) : 0;
+        draw(c, (u16)(p - c->comp));
+      }
+      return 0;
+    case 0x0643: /* DecodeDate(date, &year, &month, &day) */
+      if (a[1]) *(u16 *)a[1] = (u16)(a[0] >> 16);
+      if (a[2]) *(u16 *)a[2] = (u8)(a[0] >> 8);
+      if (a[3]) *(u16 *)a[3] = (u8)a[0];
+      return 0;
     case 0x0316: /* MsgBoxDo(kind, caption, message, buttons): OK only */
       message(c, (const char *)a[1], (const char *)a[2]);
       return 1;
@@ -932,6 +1430,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       p = component(c, a[0]);
       if (p) {
         p->label = (const char *)a[1];
+        *(u32 *)(c->obj[p - c->comp] + 20) = a[1];
         if ((u8)a[2]) { draw(c, (u16)(p - c->comp)); box_lines(c); }
       }
       return 0;
@@ -1020,8 +1519,26 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return 0;
     case 0x0425: /* SetPatternFill(on, back grey, border, space): plain fill only */
       c->fill = (u16)a[0];
+      c->back = c->border = 0;
+      return 0;
+    case 0x045a: /* SetPatternFill4(mode, back grey, border, space) */
+      c->fill = (u16)a[0];
+      c->back = (u16)a[1];
+      c->border = (u16)a[2];
+      c->space = (u16)a[3];
+      return 0;
+    case 0x0636: /* GetPatternFill(&mode, &back, &border, &space) */
+      if (a[0]) *(u16 *)a[0] = c->fill;
+      if (a[1]) *(u16 *)a[1] = c->back;
+      if (a[2]) *(u16 *)a[2] = c->border;
+      if (a[3]) *(u16 *)a[3] = c->space;
       return 0;
     case 0x0414: /* DrawRec(grey, x1, y1, x2, y2, dots, style) */
+      /* a light grey laid over what is there: shown as a frame */
+      if (c->fill == 4 && c->back > 0 && c->back < 8) {
+        shade((s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
+        return 0;
+      }
       if (c->fill) {
         box((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3] - (s16)a[1] + 1, (s16)a[4] - (s16)a[2] + 1);
         return 0;
@@ -1149,6 +1666,12 @@ static void run(void) {
   c->cvdb.shut = 0;
   ((s32 (*)(s32, s32))image)(0, 0);     /* AppMain(NORMAL_START, 0) */
   cvdb_close(&c->cvdb);
+  while (c->depth) {
+    Level *l = c->level[--c->depth];
+    if (l->mem) MemPtrFree(l->mem);
+    MemPtrFree(l);
+  }
+  if (c->mem) MemPtrFree(c->mem);
   if (palm_form) FrmDeleteForm(palm_form);
   MemPtrFree(image);
   MemPtrFree(c);

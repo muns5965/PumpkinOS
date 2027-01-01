@@ -515,12 +515,14 @@ static int open_scan(CvDb *d, u16 table, u8 cat, u32 index, s32 offset, u32 orde
   return OK;
 }
 
+/* the fields a record has, in the order of their numbers */
 static void describe(const u8 *r, u32 *nfields, u8 *info) {
-  const u8 *p = r + REC_HEAD;
-  u16 i;
+  u16 id;
   if (nfields) *nfields = r[9];
-  for (i = 0; i < r[9]; i++, p += 4 + field_room(w16(p + 2))) {
-    if (!info) continue;
+  if (!info) return;
+  for (id = 0; id < MAXFIELDS; id++) {
+    const u8 *p = find_field(r, (u8)id);
+    if (!p) continue;
     info[0] = p[0];
     p32(info + 2, p[1]);
     p32(info + 6, w16(p + 2));
@@ -587,7 +589,9 @@ static int change(CvDb *d, u16 table, u32 id, int drop, u16 n, const u8 *fd, int
   u8 *b;
   int err;
   if (!r) return BAD_REC;
-  if (drop >= 0 && !find_field(r, (u8)drop)) return EMPTY_FIELD;
+  /* removing what is not there is done already: programs clear every field
+   * left blank and give the record up if that fails */
+  if (drop >= 0 && !find_field(r, (u8)drop)) return OK;
   b = build(r, drop, n, fd, &size, &err);
   if (!b) return err;
   if (cat >= 0) b[1] = (u8)cat;
@@ -816,10 +820,10 @@ static int call(CvDb *d, u16 sel, u32 *a) {
       return step(d, s, 1, (u32 *)a[1], (u32 *)a[2], (u8 *)a[3]);
     case 0x0621: /* DBMGetPrevRecordId(...) */
       return step(d, s, -1, (u32 *)a[1], (u32 *)a[2], (u8 *)a[3]);
-    case 0x0658: /* DBMGetNextRecordIdWithJump(scan, jumps, ...): that many are passed over */
-      return step(d, s, (s32)a[1] + 1, (u32 *)a[2], (u32 *)a[3], (u8 *)a[4]);
+    case 0x0658: /* DBMGetNextRecordIdWithJump(scan, jumps, ...): 1 is the next one */
+      return step(d, s, a[1] ? (s32)a[1] : 1, (u32 *)a[2], (u32 *)a[3], (u8 *)a[4]);
     case 0x0657: /* DBMGetPrevRecordIdWithJump */
-      return step(d, s, -((s32)a[1] + 1), (u32 *)a[2], (u32 *)a[3], (u8 *)a[4]);
+      return step(d, s, a[1] ? -(s32)a[1] : -1, (u32 *)a[2], (u32 *)a[3], (u8 *)a[4]);
     case 0x0727: /* DBMGetRecFieldInfo(scan, record, &nfields, info) */
       r = find_rec(d, s->table, a[1], 0, 0);
       if (!r) return BAD_REC;
