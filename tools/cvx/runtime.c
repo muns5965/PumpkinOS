@@ -1489,6 +1489,12 @@ static int posted_key(Ctx *c, u8 byte) {
 
 static int pressed_look(u8 t) { return t == BUTTONC || t == POPUPTRIGGERC || t == DBOXTRIGGERC || t == REPEATBUTTONC; }
 
+/* A program gets the pen on a button too, before the selection: Pharaoh
+ * ignores its buttons while the last place the pen was lifted is on the board. */
+static int pen_too(u8 t) {
+  return t == BUTTONC || t == DBOXTRIGGERC || t == RADIOBUTTONC || t == REPEATBUTTONC;
+}
+
 /* the row and column under the pen: event data and the offsets in it */
 static void table_tap(Ctx *c, const u8 *o, u16 id, s16 x, s16 y) {
   u16 row, col, cols = table_cols(o);
@@ -1639,6 +1645,7 @@ static int event_get(Ctx *c, CvEvent *out) {
         area_post(c, area_at(c, e.x, e.y) == i + 1 ? AREATOUCHUPEVENT : AREATOUCHOUTEVENT, c->area[i].id);
     } else if (e.type == penDownEvent && (c->down = hit(c, e.x, e.y)) != 0) {
       if (pressed_look(c->comp[c->down - 1].type)) invert_inside(&c->comp[c->down - 1]);
+      if (pen_too(c->comp[c->down - 1].type)) post(c, PENDOWNEVENT, 0, (u16)(e.x << 8 | e.y));
     } else if ((e.type == penDownEvent || (e.type == penUpEvent && !c->down)) &&
                e.x >= 0 && e.x < 160 && e.y >= 0 && e.y < 160) {
       /* outside the components: the program gets the pen itself */
@@ -1657,6 +1664,7 @@ static int event_get(Ctx *c, CvEvent *out) {
     } else if (e.type == penUpEvent && c->down) {
       u16 i = c->down, old = c->selected;
       c->down = 0;
+      if (pen_too(c->comp[i - 1].type)) post(c, PENUPEVENT, 0, (u16)(e.x << 8 | e.y));
       if (hit(c, e.x, e.y) == i) {
         if (is_cell(&c->comp[i - 1])) {
           c->selected = i;
