@@ -132,3 +132,18 @@ then with NORMAL_START; without that the puzzle had no first level.
 
 The lunar calendar of `SolarToLunarDay` is a table for 1999 to 2049 in
 `lunar.h`, written by `mklunar.py` from the korean_lunar_calendar package.
+
+## CellVic module (add-on for PumpkinOS)
+
+`module/build.sh` makes `CellVic.prc`: the converter (the same conversion as
+`cvx2prc.py`, as a 68K program), the runtime and the colours. `build_android.sh`
+bundles it in the APK.
+
+- Share a `.cvx` (or `.cvd`) with PumpkinOS: it is kept as a database of creator
+  `CvMd` and the module makes the Palm application of it. A file which the
+  converter cannot read stays and makes no application.
+- To upgrade the module alone, raise `VERSION` in `module/build.sh`, build, and
+  share the new `CellVic.prc`. The applications are made again from the kept
+  files. Their records are in databases of their own and stay. An older module
+  bundled with a later APK does not replace a newer one.
+

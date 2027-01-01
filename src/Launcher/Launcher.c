@@ -105,6 +105,7 @@ typedef struct {
   UInt16 cellWidth, cellHeight;
   char title[MAX_NAME];
   Boolean finish, top, deploy, reload;
+  Boolean cellvicDone;
   Int16 lastMinute;
   Int16 lastBattery;
   RectangleType gadRect, sclRect;
@@ -3191,6 +3192,19 @@ static void deploy_callback(void *data, char *msg) {
   PrgUpdateDialog(prg, 0, 0, msg, true);
 }
 
+// The CellVic module (tools/cvx/module), if it is there, makes applications of
+// the CellVic files which were just installed, or of all of them if it is new.
+static void CellVicModule(void) {
+  DmSearchStateType state;
+  UInt16 cardNo;
+  LocalID dbID;
+  UInt32 result;
+
+  if (DmGetNextDatabaseByTypeCreator(true, &state, sysFileTApplication, 'CvMd', false, &cardNo, &dbID) == errNone) {
+    SysAppLaunch(cardNo, dbID, 0, sysAppLaunchCmdCustomBase, NULL, &result);
+  }
+}
+
 static void CheckNotifications(void) {
   launcher_data_t *data = pumpkin_get_data();
   Boolean deploy = false, reload = false, updateTime = false;
@@ -3236,6 +3250,15 @@ static void CheckNotifications(void) {
   deployResult = 0;
   if (data->haveRect0 && (frm = FrmGetActiveForm()) != NULL && FrmGetFormId(frm) == MainForm &&
       (deployResult = pumpkin_deploy_message(deployMsg, sizeof(deployMsg))) != 0) {
+    reload = true;
+  }
+
+  // CellVic files: after an install, and once at start, when a newer module may
+  // have come with PumpkinOS and files may have arrived while it did not run
+  if (deploy || deployResult) data->cellvicDone = false;
+  if (!data->cellvicDone && data->haveRect0 && (frm = FrmGetActiveForm()) != NULL && FrmGetFormId(frm) == MainForm) {
+    data->cellvicDone = true;
+    CellVicModule();
     reload = true;
   }
 

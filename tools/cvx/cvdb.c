@@ -643,7 +643,11 @@ static int change(CvDb *d, u16 table, u32 id, int drop, u16 n, const u8 *fd, int
 
 static int drop_table(CvDb *d, u16 table);
 
-static u32 le32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+/* volatile: see be32 in module/module.c (gcc loses the upper half otherwise) */
+static u32 le32(const u8 *b) {
+  const volatile u8 *p = b;
+  return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24;
+}
 
 /* A CVD file is one table: name[20], number of fields (numbers are little
  * endian), {id, name[21], type} each, secondary key, number of records, and

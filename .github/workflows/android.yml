@@ -41,6 +41,8 @@ jobs:
       - name: Check the signing key
         env: { KEYSTORE_BASE64: "${{ secrets.KEYSTORE_BASE64 }}", KEYSTORE_PASSWORD: "${{ secrets.KEYSTORE_PASSWORD }}", KEY_ALIAS: pumpkinos }
         run: android/sign.sh --check
+      - name: 68K compiler for the CellVic module
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-m68k-linux-gnu binutils-m68k-linux-gnu
       - name: NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "platforms;android-34" "build-tools;34.0.0" > /dev/null

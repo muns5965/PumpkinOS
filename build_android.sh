@@ -164,6 +164,8 @@ for lib in libpit libscriptlua libpumpkin libos liblsdl2 libmain; do
 done
 cp script/pumpkin_android.lua "$APP/assets/pumpkin/script/"
 cp -R vfs/app_install "$APP/assets/pumpkin/vfs/"
+# the CellVic module, an add-on: a newer CellVic.prc can be installed over it
+tools/cvx/module/build.sh "$APP/assets/pumpkin/vfs/app_install/CellVic.prc"
 cp -R vfs/app_card "$APP/assets/pumpkin/vfs/"
 # leave out anything a desktop run installed on the card
 rm -rf "$APP/assets/pumpkin/vfs/app_card/PALM/Programs"

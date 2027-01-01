@@ -98,6 +98,94 @@ void pumpkin_registry_create(UInt32 creator) {
   pumpkin_reg_set(creator, regHeapID, &regHeap, sizeof(RegHeapType));
 }
 
+// CellVic files (.cvx programs, .cvd data) are not Palm databases. Each one is
+// kept as a database of creator 'CvMd' for the CellVic module (an application,
+// tools/cvx/module), which the Launcher calls after an install: record 0 is
+// the module's, the file follows in pieces. All the conversion is the module's,
+// so that a newer module is all it takes to change it.
+#define CELLVIC_CREATOR 'CvMd'
+#define CELLVIC_PIECE   32000
+#define CELLVIC_STATE   36
+
+static uint32_t be32_at(const uint8_t *p) {
+  return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static int cellvic_record(DmOpenRef db, const uint8_t *p, uint32_t size) {
+  UInt16 index = dmMaxRecordIndex;
+  MemHandle h;
+  void *rec;
+
+  if ((h = DmNewRecord(db, &index, size)) == NULL) return -1;
+  if ((rec = MemHandleLock(h)) != NULL) {
+    if (p) DmWrite(rec, 0, p, size);
+    else DmSet(rec, 0, size, 0);
+    MemHandleUnlock(h);
+  }
+  DmReleaseRecord(db, index, true);
+  return rec ? 0 : -1;
+}
+
+static int cellvic_keep(vfs_session_t *session, char *path, int program, char *outName, int *updated, const char **reason) {
+  vfs_file_t *f;
+  char key[dmDBNameLength];
+  uint32_t size, off, n, at, i;
+  uint8_t *p = NULL;
+  DmOpenRef db;
+  LocalID dbID;
+  int r = -1;
+
+  *reason = "could not read the file";
+  if ((f = vfs_open(session, path, VFS_READ)) == NULL) return -1;
+  size = vfs_seek(f, 0, 1);
+  vfs_seek(f, 0, 0);
+  if (size > 96 && size < 4 * 1024 * 1024 && (p = sys_malloc(size)) != NULL && vfs_read(f, p, size) == size) {
+    sys_memset(key, 0, sizeof(key));
+    if (program) {
+      // one per program: a new version of a file takes the place of the old
+      sys_snprintf(key, sizeof(key)-1, "CVX-%08x", be32_at(p));
+      at = be32_at(p + 4) - 0x70000;
+      sys_strcpy(outName, "Cv ");
+      for (i = 0; i < 28 && at < size && at + i < size && p[at + i]; i++) outName[3 + i] = p[at + i];
+      outName[3 + i] = 0;
+    } else {
+      sys_snprintf(key, sizeof(key)-1, "CVD-%.20s", (char *)p);
+      sys_strncpy(outName, key, dmDBNameLength - 1);
+    }
+    if ((dbID = DmFindDatabase(0, key)) != 0) {
+      DmDeleteDatabase(0, dbID);
+      *updated = 1;
+    }
+    *reason = "could not store the CellVic file";
+    if (DmCreateDatabase(0, key, CELLVIC_CREATOR, program ? 'CVXa' : 'CVDa', false) == errNone &&
+        (dbID = DmFindDatabase(0, key)) != 0 && (db = DmOpenDatabase(0, dbID, dmModeReadWrite)) != NULL) {
+      r = cellvic_record(db, NULL, CELLVIC_STATE);
+      for (off = 0; r == 0 && off < size; off += n) {
+        n = size - off > CELLVIC_PIECE ? CELLVIC_PIECE : size - off;
+        r = cellvic_record(db, p + off, n);
+      }
+      DmCloseDatabase(db);
+      if (r != 0) DmDeleteDatabase(0, dbID);
+    }
+  }
+  if (p) sys_free(p);
+  vfs_close(f);
+
+  return r;
+}
+
+// The CellVic module which comes with PumpkinOS does not replace a newer one
+// which the user installed. The version is the one of the PRC header.
+static int cellvic_newer_installed(const uint8_t *header, LocalID dbID) {
+  UInt32 creator;
+  UInt16 version = 0;
+
+  get4b(&creator, (uint8_t *)header, dmDBNameLength + 32);
+  if (creator != CELLVIC_CREATOR) return 0;
+  if (DmDatabaseInfo(0, dbID, NULL, NULL, &version, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) != errNone) return 0;
+  return version > (header[34] << 8 | header[35]);
+}
+
 static int pumpkin_deploy_file_session(vfs_session_t *session, char *path, void (*callback)(void *data, char *msg), void *data, char *outName, int *updated, const char **reason) {
   vfs_file_t *f;
   LocalID dbID;
@@ -110,6 +198,9 @@ static int pumpkin_deploy_file_session(vfs_session_t *session, char *path, void 
   *reason = "not a Palm app or database";
   *updated = 0;
   outName[0] = 0;
+  if (path && (ext = getext(path)) != NULL && (!sys_strcasecmp(ext, "cvx") || !sys_strcasecmp(ext, "cvd"))) {
+    return cellvic_keep(session, path, !sys_strcasecmp(ext, "cvx"), outName, updated, reason);
+  }
   if (path && (ext = getext(path)) != NULL && (!sys_strcasecmp(ext, "prc") || !sys_strcasecmp(ext, "pdb") || !sys_strcasecmp(ext, "pqa"))) {
     *reason = "could not read the file";
     if ((f = vfs_open(session, path, VFS_READ)) != NULL) {
@@ -123,6 +214,12 @@ static int pumpkin_deploy_file_session(vfs_session_t *session, char *path, void 
             sys_memcpy(name, p, dmDBNameLength - 1);
             if (name[0]) {
               sys_strncpy(outName, name, dmDBNameLength - 1);
+              if ((dbID = DmFindDatabase(0, name)) != 0 && cellvic_newer_installed(p, dbID)) {
+                debug(DEBUG_INFO, PUMPKINOS, "keeping the newer \"%s\"", name);
+                sys_free(p);
+                vfs_close(f);
+                return 1; // nothing to do, nothing to tell
+              }
               if ((dbID = DmFindDatabase(0, name)) != 0) {
                 debug(DEBUG_INFO, PUMPKINOS, "deleting old version of \"%s\"", name);
                 DmDeleteDatabase(0, dbID);
@@ -240,14 +337,15 @@ int pumpkin_deploy_files_report(vfs_session_t *session, char *path, void (*callb
         if (ext == NULL) continue;
         sys_memset(buf, 0, sizeof(buf));
         sys_snprintf(buf, sizeof(buf)-1, "%s/%s", path, ent->name);
-        if (!sys_strcasecmp(ext, "prc") || !sys_strcasecmp(ext, "pdb") || !sys_strcasecmp(ext, "pqa")) {
+        if (!sys_strcasecmp(ext, "prc") || !sys_strcasecmp(ext, "pdb") || !sys_strcasecmp(ext, "pqa") ||
+            !sys_strcasecmp(ext, "cvx") || !sys_strcasecmp(ext, "cvd")) {
           if (callback) callback(data, ent->name);
           rr = pumpkin_deploy_file_session(session, buf, callback, data, name, &updated, &reason);
-          report_add(report, ent->name, name, rr == 0, updated, reason);
+          if (rr != 1) report_add(report, ent->name, name, rr == 0, updated, reason);
           vfs_unlink(session, buf);
           if (rr == 0) {
             r++;
-          } else {
+          } else if (rr != 1) {
             debug(DEBUG_ERROR, PUMPKINOS, "pumpkin_deploy_files: error deploying \"%s\"", ent->name);
           }
         } else {

@@ -1,4 +1,5 @@
 # checksum (0: any), size, then the colour of each grey 0 (white) .. 15 (black)
+# app 424a4144
 5134 17x17 ffffff fe85cb fe85cb fe85cb fe85cb fa53b6 fd71c2 fc57b5 eb2991 eb2991 eb2991 eb2991 070204 070204 070204 000000  # hexagon
 12662 17x17 ffffff 96fbfc 65fbfd 59f9fd 10f6fb 0af3f9 06f2f8 03e2f1 00c3d3 02b5c8 0098a8 007684 083033 01272d 01090a 000000  # diamond
 15828 17x17 ffffff 028e2c 028e2c 028e2c 028e2c 028e2c 028e2c 028e2c 02d45d 01db54 02b946 019533 024f13 014b11 000a02 000000  # square

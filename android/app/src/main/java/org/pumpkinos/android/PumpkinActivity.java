@@ -215,7 +215,10 @@ public class PumpkinActivity extends SDLActivity {
                     throw new IOException("too short for a Palm database");
                 }
             }
-            name = isPalmDatabase(header, tmp.length()) ? palmFileName(header, displayName(uri)) : null;
+            // CellVic programs and data are kept for the CellVic module
+            String cellvic = cellvicFileName(displayName(uri));
+            name = cellvic != null ? cellvic
+                    : isPalmDatabase(header, tmp.length()) ? palmFileName(header, displayName(uri)) : null;
             if (name == null) {
                 throw new IOException("not a Palm app or database");
             }
@@ -244,6 +247,15 @@ public class PumpkinActivity extends SDLActivity {
             // no name, fall back to the Palm database name
         }
         return uri.getLastPathSegment();
+    }
+
+    // A name for a .cvx or .cvd file, or null for any other. PumpkinOS takes
+    // the program's name from inside the file, so this one only has to be new.
+    static String cellvicFileName(String display) {
+        if (display == null) return null;
+        String lower = display.toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".cvx") && !lower.endsWith(".cvd")) return null;
+        return "cellvic" + System.nanoTime() + lower.substring(lower.length() - 4);
     }
 
     // A Palm database header: a NUL-terminated name in the first 32 bytes
