@@ -30,7 +30,7 @@ def main(code_path, cvx_path, prc_path):
     start, text, data, bss, trsize, drsize = program(d)
     relocs = d[start + text + data: start + text + data + trsize + drsize]
     res = d[struct.unpack_from('>I', d, 0x14)[0]:]
-    if text + data > 0xfff0:
+    if text + data > 0x80000 or trsize + drsize > 0xfff0:
         die('too large program')
 
     # resource directory: 4 zero bytes, then {kind, id, size, offset, 0}
@@ -60,8 +60,12 @@ def main(code_path, cvx_path, prc_path):
     meta = struct.pack('>6I', text, data, bss, trsize, drsize, app_id)
     entries = [(b'code', 0, struct.pack('>4I', 4, 4, 0, 0)), (b'code', 1, code),
                (b'tAIN', 1000, title + b'\0'),
-               (b'CVXm', 1000, meta), (b'CVXt', 1000, d[start:start + text + data]),
+               (b'CVXm', 1000, meta),
                (b'CVXr', 1000, relocs)] + [(b'CVXf', i, blob) for i, blob in forms]
+    # a resource stops short of 64 KB: the program goes in 32 KB pieces
+    image = d[start:start + text + data]
+    entries += [(b'CVXt', 1000 + i, image[at:at + 0x8000])
+                for i, at in enumerate(range(0, len(image), 0x8000))]
     entries += [(b'CVXb', i, blob) for i, blob in pictures]
     entries += [(b'CVXn', i, blob) for i, blob in menus]
     head = title.ljust(32, b'\0') + struct.pack('>HHIIIIII4s4sIIH', 1, 1, 0, 0, 0, 0, 0, 0,

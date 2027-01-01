@@ -32,6 +32,8 @@
         trapfn WinEraseRectangle, 0xA219, 3
         trapfn WinInvertRectangle, 0xA21A, 3
         trapfn WinDrawLine, 0xA213, 4
+        trapfn WinSetForeColor, 0xA398, 1
+        trapfn WinRGBToIndex, 0xA39E, 2
         trapfn FntCharsWidth, 0xA16B, 3
         trapfn FntWordWrap, 0xA2D9, 3
         trapfn StrLen, 0xA0C7, 2
@@ -66,6 +68,20 @@
         trapfn DmResizeRecord, 0xA05D, 5
         trapfn DmRemoveRecord, 0xA056, 3
         trapfn MemHandleSize, 0xA02D, 2
+
+| UInt16 WinSetCoordinateSystem(UInt16): a high density call, its number in d2
+        .section .text.WinSetCoordinateSystem,"ax"
+        .globl WinSetCoordinateSystem
+WinSetCoordinateSystem:
+        link.w %fp,#-4
+        move.l %d2,-4(%fp)
+        move.w 8(%fp),-(%sp)
+        moveq #8,%d2
+        trap #15
+        .word 0xA3EC
+        move.l -4(%fp),%d2
+        unlk %fp
+        rts
 
 | Every CellVic system call of the application lands here. The stub did
 | "jsr trampoline" followed by a word with (trap << 8 | number); the

@@ -47,6 +47,10 @@ void TimSecondsToDateTime(u32 seconds, DateTimeType *dt);
 void WinEraseLine(s16 x1, s16 y1, s16 x2, s16 y2);
 u32 TimGetTicks(void);
 u8 WinGetPixel(s16 x, s16 y);
+typedef struct { u8 index, r, g, b; } RGBColor;
+u8 WinRGBToIndex(const RGBColor *rgb);
+u8 WinSetForeColor(u16 index_high);
+u16 WinSetCoordinateSystem(u16 system);
 u16 SysTaskDelay(s32 ticks);
 s16 PrefGetAppPreferences(u32 creator, u16 id, void *prefs, u16 *size, u16 saved_high);
 void PrefSetAppPreferences(u32 creator, u16 id, s16 version, const void *prefs, u16 size, u16 saved_high);
@@ -97,6 +101,7 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define TABLESELECTEVENT 38
 #define MENUSELECTEVENT 25
 #define TABLEPENUPEVENT 93
+#define GREYS 12
 #define LEVELS 4                /* a form and the dialogs over it */
 
 #define MAXCOMP 112
@@ -141,6 +146,8 @@ typedef struct {
   u16 down;                     /* component index + 1 under the pen */
   u16 canvas;                   /* number of the picture under the pen */
   u16 laying;                   /* a whole form is being drawn */
+  u16 ngrey;                    /* highlights waiting for that to finish */
+  s16 grey[GREYS][4];
   u8 *window;                   /* 4 bit drawing buffer, 0 for the screen */
   u16 fill;                     /* SetPatternFill: rectangles are filled */
   u16 back, border, space;      /* and what SetPatternFill4 says with it */
@@ -226,6 +233,14 @@ static int grey_picture(const u8 *f) {
   return 1;
 }
 
+/* CellVic greys: 0 white ... 15 black */
+static u16 grey_index(u8 level) {
+  RGBColor rgb;
+  rgb.index = 0;
+  rgb.r = rgb.g = rgb.b = (u8)(255 - level * 17);
+  return (u16)(WinRGBToIndex(&rgb) << 8);
+}
+
 static int put_picture(const Comp *p, u16 id) {
   void *handle = id ? DmGet1Resource(0x43565862UL /* CVXb */, id) : 0;
   const u8 *f;
@@ -241,13 +256,34 @@ static int put_picture(const Comp *p, u16 id) {
       mul(w, h) <= (u32)(MemPtrSize((void *)f) - 38) << 1) {
     s16 x0 = p->left + (s16)(p->right - p->left + 1 - w) / 2;
     s16 y0 = p->top + (s16)(p->bottom - p->top + 1 - h) / 2;
-    u16 x, y, n = 0;
+    u16 x, y, n = 0, shade[16];
+    u8 old = 0, now = 0, started = 0;
+    for (x = 1; x < 16; x++) shade[x] = grey_index((u8)x);
     for (y = 0; y < h; y++) {
-      for (x = 0; x < w; x++, n++) {
-        u8 v = f[38 + (n >> 1)];
-        if (((n & 1) ? v & 15 : v >> 4) >= 8) WinDrawLine(x0 + x, y0 + y, x0 + x, y0 + y);
+      u16 from = 0;
+      u8 run = 0;
+      for (x = 0; x <= w; x++) {
+        u8 v = 0;
+        if (x < w) {
+          v = f[38 + (n >> 1)];
+          v = (n & 1) ? v & 15 : v >> 4;
+          n++;
+        }
+        if (v == run) continue;
+        if (run) {              /* a line for each run of one grey */
+          if (run != now) {
+            u8 prev = WinSetForeColor(shade[run]);
+            if (!started) old = prev;
+            started = 1;
+            now = run;
+          }
+          WinDrawLine(x0 + from, y0 + y, x0 + x - 1, y0 + y);
+        }
+        run = v;
+        from = x;
       }
     }
+    if (started) WinSetForeColor((u16)old << 8);
     MemHandleUnlock(handle);
     return 1;
   }
@@ -476,6 +512,19 @@ static void box_lines(Ctx *c) {
   }
 }
 
+static void shade(s16 x1, s16 y1, s16 x2, s16 y2);
+
+/* The system heads a form with the program's icon (number at 20 in the form)
+ * and a line under the title. */
+static void title_icon(Ctx *c) {
+  Comp at;
+  if (!c->mem || !be16(c->mem + 20)) return;
+  MemSet(&at, sizeof(at), 0);
+  at.right = 15;
+  at.bottom = 16;
+  if (put_picture(&at, be16(c->mem + 20))) WinDrawLine(17, 15, 159, 15);
+}
+
 static void draw_all(Ctx *c) {
   u16 i;
   if (!c->mem) return;
@@ -498,6 +547,9 @@ static void draw_all(Ctx *c) {
   for (i = 0; i < c->count; i++) draw(c, i);
   c->laying = 0;
   box_lines(c);
+  if (!c->dialog) title_icon(c);
+  for (i = 0; i < c->ngrey; i++) shade(c->grey[i][0], c->grey[i][1], c->grey[i][2], c->grey[i][3]);
+  c->ngrey = 0;
 }
 
 /* Windows over a form give back what was under them: the application draws
@@ -1733,13 +1785,43 @@ static void write_memo(Ctx *c) {
   MemPtrFree(text);
 }
 
-/* A grey highlight on a black and white screen: a frame, so that the text
- * under it stays readable. */
+/* A light grey laid over what is there: the white turns grey, the text stays. */
 static void shade(s16 x1, s16 y1, s16 x2, s16 y2) {
-  WinDrawLine(x1, y1, x2, y1);
-  WinDrawLine(x1, y2, x2, y2);
-  WinDrawLine(x1, y1, x1, y2);
-  WinDrawLine(x2, y1, x2, y2);
+  u8 old = WinSetForeColor(grey_index(5));
+  u16 coords;
+  s16 x, y;
+  if (x1 < 0) x1 = 0;
+  if (y1 < 0) y1 = 0;
+  if (x2 > 159) x2 = 159;
+  if (y2 > 159) y2 = 159;
+  /* pixel by pixel of the screen: letters are finer than the 160 grid */
+  coords = WinSetCoordinateSystem(144);     /* double */
+  x1 <<= 1; y1 <<= 1;
+  x2 = (x2 << 1) + 1; y2 = (y2 << 1) + 1;
+  for (y = y1; y <= y2; y++) {
+    s16 from = -1;
+    for (x = x1; x <= x2 + 1; x++) {
+      int white = x <= x2 && WinGetPixel(x, y) == 0;
+      if (white && from < 0) from = x;
+      if (!white && from >= 0) {
+        WinDrawLine(from, y, x - 1, y);
+        from = -1;
+      }
+    }
+  }
+  WinSetCoordinateSystem(coords);
+  WinSetForeColor((u16)old << 8);
+}
+
+/* While a whole form is being drawn the names on a highlight are not there
+ * yet: the grey goes on afterwards. */
+static void highlight(Ctx *c, s16 x1, s16 y1, s16 x2, s16 y2) {
+  if (c->laying && c->ngrey < GREYS) {
+    s16 *r = c->grey[c->ngrey++];
+    r[0] = x1; r[1] = y1; r[2] = x2; r[3] = y2;
+  } else {
+    shade(x1, y1, x2, y2);
+  }
 }
 
 static void missing(Ctx *c, u16 sel) {
@@ -1784,12 +1866,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   }
   /* a light grey rectangle is laid over text already drawn, as a highlight */
   if (sel == 0x0454 && !c->window && (u16)a[0] > 0 && (u16)a[0] < 8) {
-    if (c->laying) {            /* the background of column names: underlined */
-      s16 y = (s16)a[2] + (s16)a[4] - 1;
-      WinDrawLine((s16)a[1], y, (s16)a[1] + (s16)a[3] - 1, y);
-    } else {
-      shade((s16)a[1], (s16)a[2], (s16)a[1] + (s16)a[3] - 1, (s16)a[2] + (s16)a[4] - 1);
-    }
+    highlight(c, (s16)a[1], (s16)a[2], (s16)a[1] + (s16)a[3] - 1, (s16)a[2] + (s16)a[4] - 1);
     return 0;
   }
   if (plain) {
@@ -2188,7 +2265,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0414: /* DrawRec(grey, x1, y1, x2, y2, dots, style) */
       /* a light grey laid over what is there: shown as a frame */
       if (c->fill == 4 && c->back > 0 && c->back < 8) {
-        shade((s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
+        highlight(c, (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
         return 0;
       }
       if (c->fill) {
@@ -2304,7 +2381,6 @@ static void keep_locals(u8 *image, u32 text_size) {
 
 static void run(void) {
   const u32 *meta = resource(0x4356586dUL /* CVXm */, 1000);
-  const u8 *program = resource(0x43565874UL /* CVXt */, 1000);
   const u8 *reloc = resource(0x43565872UL /* CVXr */, 1000);
   const u8 *form = resource(0x43565866UL /* CVXf */, 1000);
   u32 text_size, load_size, total, i, relocs, text_relocs;
@@ -2312,7 +2388,7 @@ static void run(void) {
   u8 *image;
   Ctx *c;
 
-  if (!meta || !program || !reloc || !form) return;
+  if (!meta || !reloc || !form) return;
   text_size = meta[0];
   load_size = text_size + meta[1];
   total = load_size + meta[2];
@@ -2324,7 +2400,12 @@ static void run(void) {
   image = (u8 *)((u32)image + (u32)LINKS * STUB);
   MemSet(c, sizeof(Ctx), 0);
   MemSet(image, total, 0);
-  MemMove(image, program, load_size);
+  for (i = 0; i < load_size; i += 0x8000UL) { /* CVXt 1000, 1001 ...: 32 KB each */
+    const u8 *piece = resource(0x43565874UL /* CVXt */, 1000 + (u16)(i >> 15));
+    if (!piece) return;
+    MemMove((u8 *)((u32)image + i), piece,
+            load_size - i < 0x8000UL ? load_size - i : 0x8000UL);
+  }
   c->image = image;
   c->form = form;
   c->app_id = meta[5];
