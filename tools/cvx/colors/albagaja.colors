@@ -18,3 +18,5 @@ area 21 2 38 12 white b8ecfa
 # the program's icon: blue roof, cream house
 area 0 0 15 6 black 1460d0
 area 0 7 15 16 white fff4c8
+# behind the bonus multiplier: the grey of the gauge, not a white box
+area 150 148 159 159 text cccccc

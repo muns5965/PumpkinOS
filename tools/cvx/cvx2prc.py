@@ -72,6 +72,7 @@ def main(code_path, cvx_path, prc_path):
     # optional colours, one line each:
     #   checksum WxH rrggbb*16          pictures of 16 greys (checksum 0: any)
     #   area x1 y1 x2 y2 white|black rrggbb
+    #   area x1 y1 x2 y2 text rrggbb    (behind text drawn at a point in there)
     if os.environ.get('CVX_COLORS'):
         pics, areas = [], []
         for line in open(os.environ['CVX_COLORS']):
@@ -79,8 +80,8 @@ def main(code_path, cvx_path, prc_path):
             if not f:
                 continue
             if f[0] == 'area':
-                assert len(f) == 7 and f[5] in ('white', 'black'), line
-                areas.append(struct.pack('>5B', *map(int, f[1:5]), f[5] == 'black') + bytes.fromhex(f[6]))
+                assert len(f) == 7 and f[5] in ('white', 'black', 'text'), line
+                areas.append(struct.pack('>5B', *map(int, f[1:5]), ('white', 'black', 'text').index(f[5])) + bytes.fromhex(f[6]))
             else:
                 assert len(f) == 18, line
                 w, h = map(int, f[1].split('x'))

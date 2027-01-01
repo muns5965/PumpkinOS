@@ -566,6 +566,7 @@ static void title_icon(Ctx *c) {
 }
 
 static void color_areas(Ctx *c);
+static void color_text(Ctx *c, s16 x, s16 y);
 static void select_one(Ctx *c, u16 i);
 
 static void draw_all(Ctx *c) {
@@ -1556,34 +1557,47 @@ static void load_colors(Ctx *c) {
 
 /* Areas of the screen in which white or black becomes a colour: what the
  * system draws itself, such as buttons and the program's icon. */
-static void color_areas(Ctx *c) {
+/* One area: 8 bytes, x1 y1 x2 y2, what to colour, the colour. */
+static void color_area(Ctx *c, const u8 *a) {
   static const u8 black[3] = { 0, 0, 0 };
+  u16 from_colour = a[4] == 1 ? rgb_index(black) : 0;
+  u16 coords = WinSetCoordinateSystem(144);     /* double */
+  u8 old = WinSetForeColor((u16)(rgb_index(a + 5) << 8));
+  s16 x, y, x2 = (a[2] << 1) + 1, y2 = (a[3] << 1) + 1;
+  for (y = a[1] << 1; y <= y2; y++) {
+    s16 from = -1;
+    for (x = a[0] << 1; x <= x2 + 1; x++) {
+      int hit = x <= x2 && (u8)WinGetPixel(x, y) == from_colour;
+      if (hit && from < 0) from = x;
+      if (!hit && from >= 0) {
+        WinDrawLine(from, y, x - 1, y);
+        from = -1;
+      }
+    }
+  }
+  WinSetForeColor((u16)old << 8);
+  WinSetCoordinateSystem(coords);
+}
+
+/* All areas but those kept for text. With a text position (x >= 0), only the
+ * text areas holding it: their white is what the letters were drawn on. */
+static void color_at(Ctx *c, s16 x, s16 y) {
   const u8 *a;
-  u16 k, n, coords, dark;
+  u16 k, n;
   if (!c->colors || c->dialog) return;
   n = be16(c->colors + 2);
   a = c->colors + 4 + be16(c->colors) * ENTRY;
-  dark = rgb_index(black);
-  coords = WinSetCoordinateSystem(144);     /* double */
   for (k = 0; k < n; k++, a += 8) {
-    u16 from_colour = a[4] ? dark : 0;
-    u8 old = WinSetForeColor((u16)(rgb_index(a + 5) << 8));
-    s16 x, y, x2 = (a[2] << 1) + 1, y2 = (a[3] << 1) + 1;
-    for (y = a[1] << 1; y <= y2; y++) {
-      s16 from = -1;
-      for (x = a[0] << 1; x <= x2 + 1; x++) {
-        int hit = x <= x2 && (u8)WinGetPixel(x, y) == from_colour;
-        if (hit && from < 0) from = x;
-        if (!hit && from >= 0) {
-          WinDrawLine(from, y, x - 1, y);
-          from = -1;
-        }
-      }
+    if (x < 0) {
+      if (a[4] != 2) color_area(c, a);
+    } else if (a[4] == 2 && x >= a[0] && x <= a[2] && y >= a[1] && y <= a[3]) {
+      color_area(c, a);
     }
-    WinSetForeColor((u16)old << 8);
   }
-  WinSetCoordinateSystem(coords);
 }
+
+static void color_areas(Ctx *c) { color_at(c, -1, -1); }
+static void color_text(Ctx *c, s16 x, s16 y) { color_at(c, x, y); }
 
 /* the same picture as put_image, 8 bit, in the colours */
 static int put_colored(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h) {
@@ -2434,7 +2448,10 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0545: /* SnPrintf(buffer, size, format, ...) */
       return format((char *)a[0], a[1], (const char *)a[2], a + 3);
     case 0x063c: /* FMDrawString(x, y, text) */
-      if (a[2]) WinDrawChars((const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
+      if (a[2]) {
+        WinDrawChars((const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
+        color_text(c, (s16)a[0], (s16)a[1]);
+      }
       return 0;
     case 0x0406: /* DrawDot(grey, x, y, style) */
       line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1], (s16)a[2]);
