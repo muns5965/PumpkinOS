@@ -3,7 +3,6 @@
 #define CVDB_H
 
 #define CVDB_SCANS 4            /* NUM_SCANS of the SDK */
-#define CVDB_BUFFERS 16         /* strings handed out as pointers */
 
 typedef struct {
   unsigned char used, index, order, pad;
@@ -17,8 +16,7 @@ typedef struct {
   void *db;                     /* 0 until used */
   unsigned long app_id;
   CvScan scan[CVDB_SCANS];
-  void *buffer[CVDB_BUFFERS];
-  unsigned short next_buffer;
+  struct Kept *strings;         /* handed out as pointers */
   unsigned char shut;           /* every database call fails */
 } CvDb;
 

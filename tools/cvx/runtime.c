@@ -769,6 +769,86 @@ static u16 message(Ctx *c, const char *caption, const char *msg, u16 flags) {
   return id;
 }
 
+/* The day picker of the CellVic (OpenSelectDate): a month with arrows for the
+ * month and the year. Returns 1 and the day, 0 when it was given up. */
+static char *put_number(char *at, u16 n) {
+  u16 d, on = 0;
+  for (d = 1000; d; d /= 10) {
+    u16 digit = (u16)(n / d % 10);
+    if (digit || on || d == 1) { *at++ = (char)('0' + digit); on = 1; }
+  }
+  *at = 0;
+  return at;
+}
+
+static u16 days_in_month(u16 y, u16 m);
+static u16 day_in_week(u16 y, u16 m, u16 d);
+
+static int select_date(Ctx *c, const char *title, u16 year, u16 month, u16 day, u32 *out) {
+  static const char names[7][3] = { "일", "월", "화", "수", "목", "금", "토" };
+  void *under = save_screen();
+  int chosen = 0;
+  s16 x, y;
+  if (year < 1900 || year > 2100) year = 2000;
+  if (month < 1 || month > 12) month = 1;
+  for (;;) {
+    u16 first = day_in_week(year, month, 1), days = days_in_month(year, month), i;
+    char line[16], *at;
+    erase(6, 8, 148, 144);
+    frame(6, 8, 153, 151);
+    text(title && *title ? title : "날짜 선택", 10, 149, 11, 1);
+    WinDrawLine(6, 23, 153, 23);
+    at = put_number(line, year);
+    MemMove(at, "년 ", 3);
+    at = put_number(at + 3, month);
+    MemMove(at, "월", 3);
+    text("<<", 10, 24, 26, 1);
+    text("<", 26, 40, 26, 1);
+    text(line, 42, 117, 26, 1);
+    text(">", 119, 133, 26, 1);
+    text(">>", 135, 149, 26, 1);
+    for (i = 0; i < 7; i++) text(names[i], (s16)(10 + i * 20), (s16)(29 + i * 20), 40, 1);
+    WinDrawLine(6, 52, 153, 52);
+    for (i = 0; i < days; i++) {
+      u16 cell = (u16)(first + i);
+      s16 l = (s16)(10 + cell % 7 * 20), t = (s16)(54 + cell / 7 * 13);
+      put_number(line, (u16)(i + 1));
+      text(line, l, l + 19, t, 1);
+      if (i + 1 == day) {
+        Rect r = { l, t, 20, 12 };
+        WinInvertRectangle(&r, 0);
+      }
+    }
+    frame(58, 134, 101, 148);
+    text("취소", 59, 100, 136, 1);
+    if (!tap(c, &x, &y)) break;
+    if (x >= 58 && x <= 101 && y >= 134 && y <= 148) break;
+    if (y >= 24 && y <= 38) {
+      if (x >= 10 && x <= 24 && year > 1900) year--;
+      else if (x >= 135 && x <= 149 && year < 2100) year++;
+      else if (x >= 26 && x <= 40) {
+        if (month > 1) month--;
+        else if (year > 1900) { month = 12; year--; }
+      } else if (x >= 119 && x <= 133) {
+        if (month < 12) month++;
+        else if (year < 2100) { month = 1; year++; }
+      }
+      if (day > days_in_month(year, month)) day = days_in_month(year, month);
+      continue;
+    }
+    if (x >= 10 && x < 150 && y >= 54 && y < 132) {
+      s16 n = (s16)((y - 54) / 13 * 7 + (x - 10) / 20) - (s16)first + 1;
+      if (n >= 1 && n <= (s16)days) {
+        if (out) *out = ((u32)year << 16) | (month << 8) | (u16)n;
+        chosen = 1;
+        break;
+      }
+    }
+  }
+  restore_screen(c, under);
+  return chosen;
+}
+
 static int pressable(u8 t) {
   return (t >= BUTTONC && t <= PUSHBUTTONC) || t == CHECKBOXC || t == FIELDEDITC ||
          t == REPEATBUTTONC || t == SCROLLBARC || t == TABLEC;
@@ -1785,6 +1865,8 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return 0;
     case 0x0316: /* MsgBoxDo(kind, caption, message, buttons): */
       return message(c, (const char *)a[1], (const char *)a[2], (u16)a[3]);
+    case 0x0676: /* OpenSelectDate(title, year, month, day, &date) */
+      return select_date(c, (const char *)a[0], (u16)a[1], (u16)a[2], (u16)a[3], (u32 *)a[4]);
     case 0x0368: /* PopupDo */
       popup(c);
       return 0;

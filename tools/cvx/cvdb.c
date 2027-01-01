@@ -190,6 +190,29 @@ static int open_db(CvDb *d) {
 
 /* The records are in storage, which stays where it is: the lock is given back
  * at once. A pointer is good until that record is written. */
+/* Strings handed out as pointers. The record they come from may move, so they
+ * are copies; applications keep any number of them (a list to choose from), so
+ * they stay until the application ends. The same text is copied once. */
+typedef struct Kept { struct Kept *next; u16 len; char text[1]; } Kept;
+
+static const char *kept_string(CvDb *d, const u8 *bytes, u16 len) {
+  Kept *k;
+  u16 i;
+  for (k = d->strings; k; k = k->next) {
+    if (k->len != len) continue;
+    for (i = 0; i < len && (u8)k->text[i] == bytes[i]; i++) {}
+    if (i == len) return k->text;
+  }
+  k = MemPtrNew(sizeof(Kept) + (u32)len);
+  if (!k) return 0;
+  k->len = len;
+  if (len) MemMove(k->text, bytes, len);
+  k->text[len] = 0;
+  k->next = d->strings;
+  d->strings = k;
+  return k->text;
+}
+
 static const u8 *record(CvDb *d, u16 index, u16 *size) {
   void *h = DmQueryRecord(d->db, index);
   const u8 *p;
@@ -875,15 +898,8 @@ static int call(CvDb *d, u16 sel, u32 *a) {
         p32(fd + 10, 0);
         MemMove(fd + 10, f + 4, len);
       } else {
-        /* a copy, as the record may move; the last few stay good */
-        u16 k = d->next_buffer;
-        char *copy = MemPtrNew((u32)len + 1);
+        const char *copy = kept_string(d, f + 4, len);
         if (!copy) return NO_MEMORY;
-        if (len) MemMove(copy, f + 4, len);
-        copy[len] = 0;
-        if (d->buffer[k]) MemPtrFree(d->buffer[k]);
-        d->buffer[k] = copy;
-        d->next_buffer = (u16)((k + 1) & (CVDB_BUFFERS - 1));
         p32(fd + 10, (u32)copy);
       }
       return OK;
@@ -974,8 +990,11 @@ void cvdb_close(CvDb *d) {
   u16 i;
   for (i = 0; i < CVDB_SCANS; i++)
     if (d->scan[i].used) close_scan(&d->scan[i]);
-  for (i = 0; i < CVDB_BUFFERS; i++)
-    if (d->buffer[i]) MemPtrFree(d->buffer[i]);
+  while (d->strings) {
+    Kept *k = d->strings;
+    d->strings = k->next;
+    MemPtrFree(k);
+  }
   if (d->db) DmCloseDatabase(d->db);
   d->db = 0;
 }
