@@ -3021,11 +3021,15 @@ static Boolean MainFormHandleEvent(EventPtr event) {
       break;
 
     case winDisplayChangedEvent:
-      frm = FrmGetActiveForm();
-      resize(frm, data);
-      data->lastMinute = -1;
-      data->lastBattery = -1;
-      FrmUpdateForm(MainForm, 0);
+      // it can come before the form opens, when there is nothing to resize yet
+      // (opening sizes it)
+      if (data->haveRect0) {
+        frm = FrmGetActiveForm();
+        resize(frm, data);
+        data->lastMinute = -1;
+        data->lastBattery = -1;
+        FrmUpdateForm(MainForm, 0);
+      }
       handled = true;
       break;
 
@@ -3230,12 +3234,14 @@ static void CheckNotifications(void) {
   // message, so it is still there on the E Ink screen when looked at
   // only once the main form is up: at start this runs before it exists
   deployResult = 0;
-  if ((frm = FrmGetActiveForm()) != NULL && FrmGetFormId(frm) == MainForm &&
+  if (data->haveRect0 && (frm = FrmGetActiveForm()) != NULL && FrmGetFormId(frm) == MainForm &&
       (deployResult = pumpkin_deploy_message(deployMsg, sizeof(deployMsg))) != 0) {
     reload = true;
   }
 
-  if (reload) {
+  // before the main form opens there is no grid size yet (the cell count would
+  // be 0), and opening it scans the apps anyway
+  if (reload && data->haveRect0) {
     debug(DEBUG_INFO, "Launcher", "CheckNotifications reload");
     pumpkin_local_refresh();
     updateTime = false;
