@@ -140,6 +140,7 @@ typedef struct {
   u16 count, selected, head, tail;
   u16 down;                     /* component index + 1 under the pen */
   u16 canvas;                   /* number of the picture under the pen */
+  u16 laying;                   /* a whole form is being drawn */
   u8 *window;                   /* 4 bit drawing buffer, 0 for the screen */
   u16 fill;                     /* SetPatternFill: rectangles are filled */
   u16 back, border, space;      /* and what SetPatternFill4 says with it */
@@ -370,7 +371,8 @@ static void draw(Ctx *c, u16 i) {
   int named;
   if (!o || !o[8] || p->type == 0) return;
   y = p->top + (p->bottom - p->top + 1 - 11) / 2;
-  erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
+  if (!(c->laying && p->type == LABELC))
+    erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
   if (put_picture(p, c->picture[i])) {
     if (i + 1 == c->selected) invert_inside(p);
     return;
@@ -491,8 +493,10 @@ static void draw_all(Ctx *c) {
     erase(0, 0, 160, 160);
   }
   /* the dialog's own callback paints the background: the components go on it */
+  c->laying = 1;                /* the background first; names then add to it */
   if (c->dialog && c->drawer) ((void (*)(void))c->drawer)();
   for (i = 0; i < c->count; i++) draw(c, i);
+  c->laying = 0;
   box_lines(c);
 }
 
@@ -1770,7 +1774,12 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   }
   /* a light grey rectangle is laid over text already drawn, as a highlight */
   if (sel == 0x0454 && !c->window && (u16)a[0] > 0 && (u16)a[0] < 8) {
-    shade((s16)a[1], (s16)a[2], (s16)a[1] + (s16)a[3] - 1, (s16)a[2] + (s16)a[4] - 1);
+    if (c->laying) {            /* the background of column names: underlined */
+      s16 y = (s16)a[2] + (s16)a[4] - 1;
+      WinDrawLine((s16)a[1], y, (s16)a[1] + (s16)a[3] - 1, y);
+    } else {
+      shade((s16)a[1], (s16)a[2], (s16)a[1] + (s16)a[3] - 1, (s16)a[2] + (s16)a[4] - 1);
+    }
     return 0;
   }
   if (plain) {
