@@ -18,7 +18,12 @@ RUN=$(mktemp -d "${TMPDIR:-/tmp}/pumpkin.XXXXXX")
 mkdir -p "$RUN/vfs/app_storage" "$RUN/script"
 cp -R "$ROOT/vfs/app_install" "$ROOT/vfs/app_card" "$RUN/vfs/"
 ln -s "$ROOT/bin" "$RUN/bin"
-cp "$PRC" ${EXTRA:-} "$RUN/vfs/app_install/"
+# RECEIVE=1 installs the PRC the way a file opened while the app was closed
+# arrives on a phone (use with FROM_LAUNCHER=1)
+DEST="$RUN/vfs/app_install"
+[ -n "${RECEIVE:-}" ] && DEST="$RUN/vfs/app_receive" && mkdir -p "$DEST"
+cp "$PRC" "$DEST/"
+[ -z "${EXTRA:-}" ] || cp $EXTRA "$RUN/vfs/app_install/"
 NAME=$(head -c 32 "$PRC" | tr -d '\000')
 sed -e "s/fullscreen = true/fullscreen = false/" -e "s/dia_trim = 12/dia_trim = 0/" \
     -e "s/^  mode     = 1,/  mode     = 1, $([ -n "${FROM_LAUNCHER:-}" ] || echo "launcher = \"$NAME\",")/" \
