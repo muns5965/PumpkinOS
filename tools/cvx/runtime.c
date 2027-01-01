@@ -39,6 +39,7 @@ void WinDrawBitmap(void *bitmap, s16 x, s16 y);
 void WinDrawRectangle(const Rect *r, u16 corner);
 void WinEraseLine(s16 x1, s16 y1, s16 x2, s16 y2);
 u32 TimGetTicks(void);
+u8 WinGetPixel(s16 x, s16 y);
 u16 SysTaskDelay(s32 ticks);
 s16 PrefGetAppPreferences(u32 creator, u16 id, void *prefs, u16 *size, u16 saved_high);
 void PrefSetAppPreferences(u32 creator, u16 id, s16 version, const void *prefs, u16 size, u16 saved_high);
@@ -469,6 +470,28 @@ static void *reallocate(void *old, u32 size) {
   return p;
 }
 
+/* The screen back into a picture: 1 bit (anything not white is set) or 4 bit
+ * (white 0, otherwise 15; the greys in between are not read back). */
+static void save_image(u8 *dst, s16 x, s16 y, u16 w, u16 h, int grey) {
+  u16 i, j;
+  u32 n = 0;
+  if (!dst || w > 160 || h > 160) return;
+  for (j = 0; j < h; j++) {
+    for (i = 0; i < w; i++, n++) {
+      int on = WinGetPixel(x + i, y + j) != 0;
+      if (grey) {
+        u8 v = on ? 15 : 0;
+        if (n & 1) dst[n >> 1] = (u8)((dst[n >> 1] & 0xf0) | v);
+        else dst[n >> 1] = (u8)((dst[n >> 1] & 0x0f) | (v << 4));
+      } else {
+        u8 bit = (u8)(0x80 >> (u16)(n & 7));
+        if (on) dst[n >> 3] |= bit;
+        else dst[n >> 3] &= (u8)~bit;
+      }
+    }
+  }
+}
+
 static char *number(char *p, char *end, u32 v, u16 base, int negative, u16 width, char pad) {
   char digits[12];
   u16 n = 0;
@@ -666,6 +689,21 @@ static void missing(Ctx *c, u16 sel) {
 
 u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   Comp *p;
+  u16 plain = 0;
+  switch (sel) {
+    case 0x044f: plain = 0x0405; break; /* ClearScreen */
+    case 0x0450: plain = 0x0406; break; /* DrawDot */
+    case 0x0451: plain = 0x0428; break; /* DrawLine */
+    case 0x0452: plain = 0x0407; break; /* DrawHorz */
+    case 0x0454: plain = 0x040c; break; /* ClearRec */
+    case 0x0455: plain = 0x0414; break; /* DrawRec */
+    case 0x0456: plain = 0x0415; break; /* DrawCircle */
+    case 0x0457: plain = 0x0416; break; /* DrawEllipse */
+  }
+  if (plain) {
+    sel = plain;
+    a[0] = (u16)a[0] >= 8;
+  }
   switch (sel) {
     case 0x0306: /* SystemHandleEvent */
     case 0x0317: /* MenuHandleEvent */
@@ -758,6 +796,12 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x063c: /* FMDrawString(x, y, text) */
       if (a[2]) WinDrawChars((const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
       return 0;
+    case 0x0406: /* DrawDot(grey, x, y, style) */
+      line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1], (s16)a[2]);
+      return 0;
+    case 0x0407: /* DrawHorz(grey, x, y, width, dots, style) */
+      if ((u16)a[3]) line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1] + (s16)a[3] - 1, (s16)a[2]);
+      return 0;
     case 0x0428: /* DrawLine(grey, x1, y1, x2, y2, dots, style) */
       line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
       return 0;
@@ -782,8 +826,17 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x077d: /* InitASIBlock */
       if (a[0]) MemSet((void *)a[0], sizeof(Status), 0);
       return 0;
-    case 0x0448: /* not in the SDK headers: (picture, x, y, width, height, ...) */
-      put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
+    /* 0448-0459 are the 16 grey versions of the drawing calls. They are not in
+     * the SDK headers; the accounts program picks one or the other. */
+    case 0x0448: /* PutImage(picture, x, y, width, height, style, type) */
+      if ((u16)a[6] == 2) {     /* 16 greys */
+        put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
+      } else {                  /* 1 bit */
+        put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0);
+      }
+      return 0;
+    case 0x0449: /* SaveImage(picture, x, y, width, height, type) */
+      save_image((u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[5] == 2);
       return 0;
     case 0x0547: /* GetOSVersion; that of the firmware looked at */
       return (u32)"ver 1.1";
