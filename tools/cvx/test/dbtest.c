@@ -44,12 +44,14 @@ DB(DBMDropTable, 8)
 DB(DBMGetNumRecordsTable, 11)
 DB(DBMGetTableId, 13)
 DB(DBMAddFieldToTableSchema, 5)
+STUB(DBMDropCategory, 6, 24)
 STUB(EventGet, 6, 1)
 
 #define F(n, v) STUB(F##n, 7, v)
 F(1, 101) F(2, 102) F(3, 103) F(4, 104) F(5, 105) F(6, 106) F(7, 107) F(8, 108)
 F(9, 109) F(10, 110) F(11, 111) F(12, 112) F(13, 113) F(14, 114) F(15, 115)
 F(16, 116) F(17, 117) F(18, 118) F(19, 119) F(20, 120) F(21, 121) F(22, 122)
+F(23, 123) F(24, 124) F(25, 125)
 STUB(Passed1, 7, 90)
 STUB(Passed2, 7, 91)
 #define CHECK(n, cond) do { if (!(cond)) F##n(); } while (0)
@@ -144,7 +146,20 @@ static void second_run(u32 table) {
   cat = 0;
   CHECK(22, DBMGetCategoryOfRecord(scan, rec, &cat) == 0 && cat == 1);
   CHECK(21, DBMGetNextRecordId(scan, &rec, &n, 0L) == -1053);
+  /* without its category a record stays, and so does the other one */
+  CHECK(23, DBMDropCategory(table, 1L) == 0);
+  CHECK(23, DBMGetNumRecordsTable(table, &count) == 0 && count == 2);
+  cat = 9;
+  CHECK(23, DBMGetCategoryOfRecord(scan, rec, &cat) == -1053 || cat != 1);
   DBMCloseScan(scan);
+  CHECK(24, DBMOpenSeqScanTable(table, 1L, 0L, 0L, &scan) == 0);
+  while (DBMGetNextRecordId(scan, &rec, &n, 0L) == 0) {
+    cat = 9;
+    CHECK(24, DBMGetCategoryOfRecord(scan, rec, &cat) == 0 && cat == 0);
+  }
+  DBMCloseScan(scan);
+  CHECK(25, DBMDropTable(table) == 0);
+  CHECK(25, DBMGetNumRecordsTable(table, &count) != 0);
   Passed2();
 }
 

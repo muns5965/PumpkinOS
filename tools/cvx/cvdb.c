@@ -107,23 +107,55 @@ static int add_record(CvDb *d, const u8 *bytes, u16 size) {
   return OK;
 }
 
-/* The record is replaced as a whole: on failure the old one stays. */
+/* A record is replaced by writing the new one at the end and only then taking
+ * the old one away: when a step fails, what was there is still there. The
+ * header (record 0) never grows and is written where it is. */
 static int put_record(CvDb *d, u16 index, const u8 *bytes, u16 size) {
-  void *old = DmQueryRecord(d->db, index);
-  void *h, *p;
-  u16 err, before;
-  if (!old) return FAIL;
-  before = (u16)MemHandleSize(old);
-  if (size > before && !DmResizeRecord(d->db, index, size)) return NO_MEMORY;
-  h = DmGetRecord(d->db, index);
-  if (!h) return FAIL;
-  p = MemHandleLock(h);
-  err = DmWrite(p, 0, bytes, size);
-  MemHandleUnlock(h);
-  DmReleaseRecord(d->db, index, 0x0100);
-  if (err) return FAIL;
-  if (size < before) DmResizeRecord(d->db, index, size);
+  int err;
+  if (!index) {
+    void *h = DmGetRecord(d->db, 0);
+    u16 failed;
+    if (!h) return FAIL;
+    failed = DmWrite(MemHandleLock(h), 0, bytes, size);
+    MemHandleUnlock(h);
+    DmReleaseRecord(d->db, 0, 0x0100);
+    return failed ? FAIL : OK;
+  }
+  err = add_record(d, bytes, size);
+  if (err) return err;
+  if (DmRemoveRecord(d->db, index)) {
+    DmRemoveRecord(d->db, (u16)(DmNumRecords(d->db) - 1));
+    return FAIL;
+  }
   return OK;
+}
+
+/* A replacement cut off between its two steps leaves the new record at the end
+ * beside the old one: the new one goes. */
+static void drop_double(CvDb *d) {
+  u16 i, n = DmNumRecords(d->db), size, off;
+  u8 key[10];
+  void *h;
+  const u8 *p;
+  if (n < 3) return;
+  h = DmQueryRecord(d->db, (u16)(n - 1));
+  if (!h) return;
+  p = MemHandleLock(h);
+  MemMove(key, p, sizeof(key));
+  MemHandleUnlock(h);
+  size = key[0] == KIND_TABLE ? 4 : 8; /* kind, table and record number */
+  for (i = 1; i + 1 < n; i++) {
+    h = DmQueryRecord(d->db, i);
+    if (!h) continue;
+    p = MemHandleLock(h);
+    for (off = 2; off < size && p[off] == key[off]; off++)
+      ;
+    MemHandleUnlock(h);
+    if (p[0] == key[0] && off == size) {
+      DmRemoveRecord(d->db, (u16)(n - 1));
+      return;
+    }
+  }
 }
 
 static int open_db(CvDb *d) {
@@ -151,6 +183,7 @@ static int open_db(CvDb *d) {
     int good = p && w32(p) == 0x43564442UL && w16(p + 4) == VERSION;
     if (p) MemHandleUnlock(h);
     if (!good) { DmCloseDatabase(d->db); d->db = 0; return 0; } /* a newer format is left alone */
+    drop_double(d);
   }
   return 1;
 }
@@ -607,7 +640,7 @@ static int cat_change(CvDb *d, u16 table, u8 id, const char *name) { /* name 0: 
     p16(b + 10, (u16)(cats - 1));
     err = put_record(d, index, b, (u16)(size - INFO));
     /* its records are kept, in category 0: nothing of the user's is destroyed */
-    for (i = 1; !err && i < n; i++) {
+    for (i = n; !err && i-- > 1;) {
       const u8 *r = record(d, i, 0);
       if (r && r[0] == KIND_REC && w16(r + 2) == table && r[1] == id)
         err = change(d, table, w32(r + 4), -1, 0, 0, 0);
@@ -617,13 +650,16 @@ static int cat_change(CvDb *d, u16 table, u8 id, const char *name) { /* name 0: 
   return err;
 }
 
+/* the records first, the definition last: after a failure it can be asked again */
 static int drop_table(CvDb *d, u16 table) {
-  u16 i = DmNumRecords(d->db);
+  u16 i, index;
   if (!find_table(d, table, 0)) return BAD_TABLE;
+  i = DmNumRecords(d->db);
   while (i-- > 1) {
     const u8 *p = record(d, i, 0);
-    if (p && (p[0] == KIND_TABLE || p[0] == KIND_REC) && w16(p + 2) == table) DmRemoveRecord(d->db, i);
+    if (p && p[0] == KIND_REC && w16(p + 2) == table && DmRemoveRecord(d->db, i)) return FAIL;
   }
+  if (!find_table(d, table, &index) || DmRemoveRecord(d->db, index)) return FAIL;
   return OK;
 }
 
@@ -876,11 +912,57 @@ static int is_dbm(u16 sel) {
   return sel == 0x0727 || sel == 0x074b || sel == 0x0770;
 }
 
+static int is_there(u16 sel) {
+  switch (sel) {
+    case 0x0533:
+    case 0x0548:
+    case 0x0554:
+    case 0x0604:
+    case 0x0606:
+    case 0x0608:
+    case 0x0609:
+    case 0x060b:
+    case 0x060d:
+    case 0x060e:
+    case 0x0611:
+    case 0x0612:
+    case 0x0613:
+    case 0x0614:
+    case 0x0615:
+    case 0x0616:
+    case 0x0617:
+    case 0x0618:
+    case 0x0619:
+    case 0x061a:
+    case 0x061d:
+    case 0x061e:
+    case 0x061f:
+    case 0x0620:
+    case 0x0621:
+    case 0x0622:
+    case 0x0624:
+    case 0x0625:
+    case 0x0626:
+    case 0x0627:
+    case 0x064c:
+    case 0x064d:
+    case 0x064e:
+    case 0x064f:
+    case 0x0656:
+    case 0x0657:
+    case 0x0658:
+    case 0x0727:
+      return 1;
+  }
+  return 0;
+}
+
 int cvdb_call(CvDb *d, u16 sel, u32 *a, u32 *result) {
   if (!is_dbm(sel)) return 0;
-  /* DBMDestroyDB would throw away the user's data: refused */
-  if (sel == 0x0603 || d->shut || !open_db(d)) *result = (u32)(s32)FAIL;
-  else *result = (u32)(s32)call(d, sel, a);
+  *result = (u32)(s32)FAIL;
+  /* DBMDestroyDB would throw away the user's data: not there either */
+  if (!is_there(sel)) return 2;
+  if (!d->shut && open_db(d)) *result = (u32)(s32)call(d, sel, a);
   return 1;
 }
 

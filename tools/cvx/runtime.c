@@ -823,7 +823,9 @@ static void missing(Ctx *c, u16 sel) {
 u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   {
     u32 result;
-    if (cvdb_call(&c->cvdb, sel, a, &result)) return result;
+    int done = cvdb_call(&c->cvdb, sel, a, &result);
+    if (done == 2) missing(c, sel);
+    if (done) return result;
   }
   Comp *p;
   u16 plain = 0;

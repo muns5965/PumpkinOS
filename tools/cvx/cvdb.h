@@ -22,7 +22,8 @@ typedef struct {
   unsigned char shut;           /* every database call fails */
 } CvDb;
 
-/* 1 when the selector is a database call; *result is the DBMErr then */
+/* 0 when the selector is no database call; 1 when it was carried out and
+ * *result is its DBMErr; 2 for a database call that is not there yet */
 int cvdb_call(CvDb *d, unsigned short sel, unsigned long *a, unsigned long *result);
 void cvdb_close(CvDb *d);
 
