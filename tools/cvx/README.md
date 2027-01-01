@@ -31,7 +31,7 @@ Twelve applications, desktop build of PumpkinOS only (not tried on a phone).
 | vexed | yes | ok, with the button pictures | one block move | FMSetFont |
 | omok | yes | ok | stones are placed | CheckBoxSelectOn, SetPatternFill |
 | alba | yes | title and board in greys | play untried | FMSetFont, strx_printv |
-| clock | yes | shows, no date or time | untried | database and date calls |
+| clock | yes | time, calendar and lunar date; calendar crowded (no small font) | untried | database calls, FMSetFont |
 | pharaoh | yes | board, walls and buttons; level and move count missing | untried | SoundOff, AlarmSoundOn |
 | godori | yes | panics | - | writes the screen address register |
 | bluemarble | no | - | - | program over 64 KB |
@@ -59,3 +59,6 @@ Pictures of buttons and canvases (resource type 55: width and height at 8 and
 10, one bit a pixel from byte 24, rows not padded) are drawn with the form. As a
 CellVic keeps a program in memory, `AppMain` is first called with REQ_INITDB and
 then with NORMAL_START; without that the puzzle had no first level.
+
+The lunar calendar of `SolarToLunarDay` is a table for 1999 to 2049 in
+`lunar.h`, written by `mklunar.py` from the korean_lunar_calendar package.

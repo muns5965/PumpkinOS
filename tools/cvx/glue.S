@@ -20,6 +20,8 @@
         trapfn MemPtrNew, 0xA013, 2
         trapfn MemPtrFree, 0xA012, 2
         trapfn MemPtrSize, 0xA016, 2
+        trapfn TimGetSeconds, 0xA0F5, 0
+        trapfn TimSecondsToDateTime, 0xA0FC, 4
         trapfn MemSet, 0xA027, 5
         trapfn MemMove, 0xA026, 6
         trapfn MemHandleLock, 0xA021, 2

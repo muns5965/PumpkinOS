@@ -37,6 +37,9 @@ u16 SysAppStartup(s16 **info, void **prev, void **globals);
 u16 SysAppExit(s16 *info, void *prev, void *globals);
 void WinDrawBitmap(void *bitmap, s16 x, s16 y);
 void WinDrawRectangle(const Rect *r, u16 corner);
+u32 TimGetSeconds(void);
+typedef struct { s16 second, minute, hour, day, month, year, weekday; } DateTimeType;
+void TimSecondsToDateTime(u32 seconds, DateTimeType *dt);
 void WinEraseLine(s16 x1, s16 y1, s16 x2, s16 y2);
 u32 TimGetTicks(void);
 u8 WinGetPixel(s16 x, s16 y);
@@ -430,6 +433,53 @@ static Comp *component(Ctx *c, u32 handle) {
   u16 i, id = (u16)handle;
   for (i = 0; i < c->count; i++)
     if (c->comp[i].id == id) return &c->comp[i];
+  return 0;
+}
+
+#include "lunar.h"
+
+/* Calendar. A CellVic date in a U32 is only handed from one call to another by
+ * the programs seen so far; it is year, month and day in bytes here. */
+static const u16 month_start[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+
+static int leap_year(u16 y) { return !(y & 3) && (y % 100 || !(y % 400)); }
+
+static u16 days_in_month(u16 y, u16 m) {
+  u16 n;
+  if (m < 1 || m > 12) return 0;
+  n = (u16)((m == 12 ? 365 : month_start[m]) - month_start[m - 1]);
+  return m == 2 && leap_year(y) ? 29 : n;
+}
+
+static u16 day_in_week(u16 y, u16 m, u16 d) { /* 0 is Sunday */
+  static const u16 add[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+  if (m < 1 || m > 12) return 0;
+  if (m < 3) y--;
+  return (u16)(y + y / 4 - y / 100 + y / 400 + add[m - 1] + d) % 7;
+}
+
+/* returns 0 when the date is in the table */
+static int solar_to_lunar(u32 date, u16 *ly, u16 *lm, u16 *ld, u8 *leap) {
+  u16 y = (u16)(date >> 16), m = (u16)(date >> 8) & 255, d = (u16)date & 255;
+  u16 days, i, len, count, extra;
+  if (y <= LUNAR_FIRST || y > LUNAR_LAST || m < 1 || m > 12) return -1;
+  days = (u16)(month_start[m - 1] + d - 1 + (m > 2 && leap_year(y)));
+  if (days < lunar[y - LUNAR_FIRST].start) {
+    y--;
+    days = (u16)(days + (leap_year(y) ? 366 : 365));
+  }
+  days = (u16)(days - lunar[y - LUNAR_FIRST].start);
+  extra = lunar[y - LUNAR_FIRST].leap; /* it follows the month of that number */
+  count = extra ? 13 : 12;
+  for (i = 0; i < count; i++) {
+    len = lunar[y - LUNAR_FIRST].bits & (1 << i) ? 30 : 29;
+    if (days < len) break;
+    days = (u16)(days - len);
+  }
+  *ly = y;
+  *lm = (u16)(extra && i >= extra ? i : i + 1);
+  *ld = (u16)(days + 1);
+  *leap = (u8)(extra && i == extra);
   return 0;
 }
 
@@ -917,6 +967,25 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     }
     case 0x0515: /* RefTimeDiff(begin, end) */
       return a[1] - a[0];
+    case 0x0503: { /* DateTimeRead(&year, &month, &date, &hour, &minute, &second) */
+      DateTimeType dt;
+      TimSecondsToDateTime(TimGetSeconds(), &dt);
+      if (a[0]) *(u16 *)a[0] = (u16)dt.year;
+      if (a[1]) *(u16 *)a[1] = (u16)dt.month;
+      if (a[2]) *(u16 *)a[2] = (u16)dt.day;
+      if (a[3]) *(u16 *)a[3] = (u16)dt.hour;
+      if (a[4]) *(u16 *)a[4] = (u16)dt.minute;
+      if (a[5]) *(u16 *)a[5] = (u16)dt.second;
+      return 0;
+    }
+    case 0x0644: /* EncodeDate(year, month, day) */
+      return ((u32)(u16)a[0] << 16) | ((u16)a[1] << 8) | ((u16)a[2] & 255);
+    case 0x0645: /* DayInWeek(year, month, day) */
+      return day_in_week((u16)a[0], (u16)a[1], (u16)a[2]);
+    case 0x0646: /* DaysInMonth(year, month) */
+      return days_in_month((u16)a[0], (u16)a[1]);
+    case 0x0648: /* SolarToLunarDay(date, &year, &month, &day, &leap) */
+      return solar_to_lunar(a[0], (u16 *)a[1], (u16 *)a[2], (u16 *)a[3], (u8 *)a[4]) ? 1 : 0;
     case 0x052c: /* GetCurAppID */
       return c->app_id;
     case 0x0545: /* SnPrintf(buffer, size, format, ...) */
