@@ -1236,7 +1236,7 @@ static int ask_name(Ctx *c, const char *caption, char *out, u16 max) {
     text(caption, 16, 145, 43, 1);
     WinDrawLine(12, 56, 148, 56);
     text(out, 18, 142, 66, 0);
-    WinDrawLine(18, 79, 142, 79);
+    dot_row(18, 142, 79);       /* dotted, as the fields of the forms are */
     frame(32, 90, 68, 103);
     text("확인", 33, 68, 91, 1);
     frame(92, 90, 128, 103);
