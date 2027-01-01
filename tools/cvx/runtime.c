@@ -1475,12 +1475,14 @@ static Comp *component(Ctx *c, u32 handle) {
 static void draw(Ctx *c, u16 i);
 
 /* Push and radio buttons with the same group (number at 28) are one choice:
- * selecting component i takes the others out. */
+ * selecting component i takes the others out. Push buttons count their groups
+ * from 0. Radio buttons of group 0 are left alone: one program has several of
+ * them on at the start. */
 static void select_one(Ctx *c, u16 i) {
   u16 j, type = c->comp[i].type, group;
   if (type != PUSHBUTTONC && type != RADIOBUTTONC) return;
   group = be16(c->obj[i] + 28);
-  if (!group) return;
+  if (!group && type != PUSHBUTTONC) return;
   for (j = 0; j < c->count; j++) {
     if (j == i || c->comp[j].type != type || be16(c->obj[j] + 28) != group) continue;
     if (c->selected == j + 1) c->selected = 0;

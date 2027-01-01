@@ -1108,6 +1108,7 @@ static int is_there(u16 sel) {
     case 0x0618:
     case 0x0619:
     case 0x061a:
+    case 0x061c:
     case 0x061d:
     case 0x061e:
     case 0x061f:

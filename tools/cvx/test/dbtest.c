@@ -31,6 +31,7 @@ DB(DBMInsertRecord, 21)
 DB(DBMSetFieldContent, 22)
 DB(DBMCreateCategory, 23)
 DB(DBMGetCategoryId, 25)
+DB(DBMSetCategoryName, 28)
 DB(DBMGetCategoryOfRecord, 26)
 DB(DBMSetCategoryOfRecord, 29)
 DB(DBMCloseScan, 30)
@@ -99,6 +100,10 @@ static void first_run(void) {
   CHECK(5, DBMCreateTable("test table", 2L, info, 2L, (unsigned short *)&table) == -1020);
   table >>= 16; /* a 16 bit TableId was written */
   CHECK(6, DBMCreateCategory(table, 1L, "분류 하나") == 0);
+  CHECK(6, DBMSetCategoryName(table, 1L, "새 이름") == 0);
+  CHECK(6, DBMGetCategoryId(table, "새 이름", &cat) == 0 && cat == 1);
+  CHECK(6, DBMSetCategoryName(table, 1L, "분류 하나") == 0);
+  cat = 0;
   CHECK(7, DBMOpenSeqScanTable(table, 0L, 0L, 0L, &scan) == 0);
   /* three new records */
   for (i = 0; i < 3; i++) {
