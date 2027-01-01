@@ -18,18 +18,30 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 
 ## State
 
-Tried with six applications on the desktop build of PumpkinOS (not on a phone):
+Tried with nine applications on the desktop build of PumpkinOS (not on a phone):
 
-| application | result |
-|---|---|
-| sudoku | screen, cell and button input, puzzle lists, message boxes |
-| vexed | first level shows, one block move works; bottom buttons clipped, extra labels |
-| omok | board shows, tapping places stones; menus and saving not done |
-| clock | screen shows; date and time are not read |
-| pharaoh | only the bottom buttons show |
-| alba (accounts book) | shows "GetAppStatusInfo" error, then panics reading address 0 |
+| application | result | calls noted as missing |
+|---|---|---|
+| sudoku | screen, cell and button input, puzzle lists, message boxes | none in this run |
+| vexed | first level shows, one block move works; bottom buttons clipped | FMSetFont |
+| omok | board shows, tapping places stones | CheckBoxSelectOn, SetPatternFill |
+| clock | screen shows; date and time are not read | database, date and timer calls |
+| pharaoh | only the bottom buttons show | TimeoutId |
+| alba | panics reading address 0 | GetOSVersion |
+| freecell | panics reading address 0 | GetOSVersion |
+| sachunsung | blank screen | 0x0448 |
+| godori | panics reading 0xFFFFFA00 (screen address register) | GetSystemToolStatus, SystemToolDisable |
 
-Not done: menus (help, about), saving data, databases, date and time, sound,
-network, several component types. Any call that is not implemented returns 0.
-The thick lines between the 3x3 sudoku boxes are drawn by the runtime, not by
-the application's form.
+A tenth, bluemarble, is too large to convert (the program is over 64 KB).
+
+## Saved state and diagnostics
+
+* `GetAppStatusInfo` / `SetAppStatusInfo` keep the two blocks of an application
+  in the unsaved preferences. Saving and reading back has not been tried yet.
+* Every call which is not implemented returns 0 and is written once to a memo,
+  "CellVic 진단: <name>", as a hexadecimal number (trap, then call number). The
+  memo is rewritten on the next run.
+
+Not done: menus (help, about), databases, date and time, sound, network,
+several component types. The thick lines between the 3x3 sudoku boxes are
+drawn by the runtime, not by the application's form.

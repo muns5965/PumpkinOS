@@ -49,7 +49,8 @@ def main(code_path, cvx_path, prc_path):
     name = d[struct.unpack_from('>I', d, 4)[0] - 0x70000:].split(b'\0')[0].decode('cp949', 'replace')
     title = ('Cv ' + name).encode('cp949', 'replace')[:31]
     creator = ('Cv' + (name + 'xx')[:2]).encode('ascii', 'replace')[:4]
-    meta = struct.pack('>5I', text, data, bss, trsize, drsize)
+    app_id = struct.unpack_from('>I', d, 0)[0]
+    meta = struct.pack('>6I', text, data, bss, trsize, drsize, app_id)
     entries = [(b'code', 0, struct.pack('>4I', 4, 4, 0, 0)), (b'code', 1, code),
                (b'tAIN', 1000, title + b'\0'),
                (b'CVXm', 1000, meta), (b'CVXt', 1000, d[start:start + text + data]),

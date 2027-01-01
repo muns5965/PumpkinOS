@@ -39,6 +39,17 @@ void WinDrawRectangle(const Rect *r, u16 corner);
 void WinEraseLine(s16 x1, s16 y1, s16 x2, s16 y2);
 u32 TimGetTicks(void);
 u16 SysTaskDelay(s32 ticks);
+s16 PrefGetAppPreferences(u32 creator, u16 id, void *prefs, u16 *size, u16 saved_high);
+void PrefSetAppPreferences(u32 creator, u16 id, s16 version, const void *prefs, u16 size, u16 saved_high);
+void *DmOpenDatabaseByTypeCreator(u32 type, u32 creator, u16 mode);
+u16 DmCloseDatabase(void *db);
+u16 DmNumRecords(void *db);
+void *DmQueryRecord(void *db, u16 index);
+void *DmNewRecord(void *db, u16 *at, u32 size);
+u16 DmReleaseRecord(void *db, u16 index, u16 dirty_high);
+u16 DmWrite(void *record, u32 offset, const void *src, u32 size);
+u16 MemHandleUnlock(void *h);
+u16 DmCreateDatabase(u16 card, const char *name, u32 creator, u32 type, u16 resource_high);
 extern void cvdisp(void);
 
 #define penDownEvent 1
@@ -63,6 +74,11 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define MAXCOMP 112
 #define QUEUE 8
 #define LINE 12
+#define MISSING 64              /* different calls remembered in one run */
+#define MEMO 384                /* size of the diagnostics memo */
+
+/* CellVic APPSTATUSINFO: two blocks of the application which it wants back */
+typedef struct { u32 app_id; s16 len1; u8 *blob1; s16 len2; u8 *blob2; } Status;
 
 typedef struct {
   u16 id, popup;
@@ -82,6 +98,9 @@ typedef struct {
   const char *const *items;
   u16 nitems, preset;
   Comp comp[MAXCOMP];
+  u32 app_id;
+  const char *name;
+  u16 nmissing, missing[MISSING];
 } Ctx;
 
 /* Big-endian like the 68000 and always at even addresses. (Assembling these
@@ -437,6 +456,104 @@ static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry) {
   }
 }
 
+/* Saved state is kept in the unsaved preferences, one entry per application. */
+#define STATE_CREATOR 0x43764153UL /* CvAS */
+
+static u16 status(Ctx *c, const Status *s, int save) {
+  u16 id = (u16)(c->app_id >> 16) ^ (u16)c->app_id;
+  u16 n1, n2, size, stored;
+  u8 *buf;
+  if (!s || s->len1 < 0 || s->len2 < 0) return 0;
+  n1 = s->blob1 ? s->len1 : 0;
+  n2 = s->blob2 ? s->len2 : 0;
+  size = n1 + n2;
+  if (!size) return 1;
+  if (size < n1 || size > 0x7000) return 0;
+  buf = MemPtrNew(size);
+  if (!buf) return 0;
+  if (save) {
+    if (n1) MemMove(buf, s->blob1, n1);
+    if (n2) MemMove(buf + n1, s->blob2, n2);
+    PrefSetAppPreferences(STATE_CREATOR, id, 1, buf, size, 0);
+  } else {
+    /* Nothing saved yet is not an error: the blocks stay as they are. */
+    stored = size;
+    if (PrefGetAppPreferences(STATE_CREATOR, id, buf, &stored, 0) != -1 && stored == size) {
+      if (n1) MemMove(s->blob1, buf, n1);
+      if (n2) MemMove(s->blob2, buf + n1, n2);
+    }
+  }
+  MemPtrFree(buf);
+  return 1;
+}
+
+static char *append(char *p, const char *s) {
+  while (*s) *p++ = *s++;
+  return p;
+}
+
+/* Writes the calls not yet done, as hexadecimal numbers, into a memo. It is
+ * written at once, as the application may well crash soon after. */
+static void write_memo(Ctx *c) {
+  static const char digits[16] = "0123456789abcdef";
+  void *db, *h = 0;
+  char *text, *p, *rec;
+  u16 i, n, at, head;
+
+  text = MemPtrNew(MEMO);
+  if (!text) return;
+  MemSet(text, MEMO, 0);
+  p = append(text, "CellVic 진단: ");
+  p = append(p, c->name);
+  *p++ = '\n';
+  head = (u16)(p - text);
+  for (i = 0; i < c->nmissing; i++) {
+    u16 v = c->missing[i];
+    *p++ = digits[v >> 12]; *p++ = digits[(v >> 8) & 15];
+    *p++ = digits[(v >> 4) & 15]; *p++ = digits[v & 15];
+    *p++ = ' ';
+  }
+
+  db = DmOpenDatabaseByTypeCreator(0x44415441UL /* DATA */, 0x6d656d6fUL /* memo */, 3);
+  if (!db) {                    /* the memo program was never started */
+    DmCreateDatabase(0, "MemoDB", 0x6d656d6fUL, 0x44415441UL, 0);
+    db = DmOpenDatabaseByTypeCreator(0x44415441UL, 0x6d656d6fUL, 3);
+  }
+  if (db) {
+    n = DmNumRecords(db);
+    for (at = 0; at < n; at++) {        /* the memo of this application */
+      h = DmQueryRecord(db, at);
+      if (!h) continue;
+      rec = MemHandleLock(h);
+      for (i = 0; i < head && rec[i] == text[i]; i++) ;
+      MemHandleUnlock(h);
+      if (i == head) break;
+    }
+    if (at == n) {
+      at = 0xffff;
+      h = DmNewRecord(db, &at, MEMO);
+    }
+    if (h) {
+      rec = MemHandleLock(h);
+      DmWrite(rec, 0, text, MEMO);
+      MemHandleUnlock(h);
+      DmReleaseRecord(db, at, 0x0100);
+    }
+    DmCloseDatabase(db);
+  }
+  MemPtrFree(text);
+}
+
+static void missing(Ctx *c, u16 sel) {
+  u16 i;
+  for (i = 0; i < c->nmissing; i++) {
+    if (c->missing[i] == sel) return;
+  }
+  if (c->nmissing >= MISSING) return;
+  c->missing[c->nmissing++] = sel;
+  write_memo(c);
+}
+
 u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   Comp *p;
   switch (sel) {
@@ -514,7 +631,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0515: /* RefTimeDiff(begin, end) */
       return a[1] - a[0];
     case 0x052c: /* GetCurAppID */
-      return 1;
+      return c->app_id;
     case 0x0545: /* SnPrintf(buffer, size, format, ...) */
       return format((char *)a[0], a[1], (const char *)a[2], a + 3);
     case 0x063c: /* FMDrawString(x, y, text) */
@@ -537,7 +654,15 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return 0;
     case 0x0601: /* EventGet */
       return event_get(c, (CvEvent *)a[0]);
-    default:     /* help, about, application ID: not done yet */
+    case 0x0741: /* SetAppStatusInfo */
+      return status(c, (const Status *)a[0], 1);
+    case 0x0742: /* GetAppStatusInfo */
+      return status(c, (const Status *)a[0], 0);
+    case 0x077d: /* InitASIBlock */
+      if (a[0]) MemSet((void *)a[0], sizeof(Status), 0);
+      return 0;
+    default:     /* not done yet: noted in a memo */
+      missing(c, sel);
       return 0;
   }
 }
@@ -586,6 +711,9 @@ static void run(void) {
   MemMove(image, program, load_size);
   c->image = image;
   c->form = form;
+  c->app_id = meta[5];
+  c->name = resource(0x7441494eUL /* tAIN */, 1000);
+  if (!c->name) c->name = "?";
 
   for (i = 0; i < relocs; i++) {
     u32 at = be32(reloc + i * 8) + (i < text_relocs ? 0 : text_size);

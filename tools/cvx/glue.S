@@ -43,6 +43,17 @@
         trapfn WinEraseLine, 0xA215, 4
         trapfn TimGetTicks, 0xA0F7, 0
         trapfn SysTaskDelay, 0xA0A0, 2
+        trapfn PrefGetAppPreferences, 0xA2D3, 8
+        trapfn PrefSetAppPreferences, 0xA2D4, 8
+        trapfn DmOpenDatabaseByTypeCreator, 0xA075, 5
+        trapfn DmCloseDatabase, 0xA04A, 2
+        trapfn DmNumRecords, 0xA04F, 2
+        trapfn DmQueryRecord, 0xA05B, 3
+        trapfn DmNewRecord, 0xA055, 6
+        trapfn DmReleaseRecord, 0xA05E, 4
+        trapfn DmWrite, 0xA076, 8
+        trapfn MemHandleUnlock, 0xA022, 2
+        trapfn DmCreateDatabase, 0xA041, 8
 
 | Every CellVic system call of the application lands here. The stub did
 | "jsr trampoline" followed by a word with (trap << 8 | number); the
