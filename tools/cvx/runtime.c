@@ -91,6 +91,8 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define DBOXCLOSEEVENT 27
 #define SCROLLBAREVENT 35
 #define TABLESELECTEVENT 38
+#define MENUSELECTEVENT 25
+#define TABLEPENUPEVENT 93
 #define LEVELS 4                /* a form and the dialogs over it */
 
 #define MAXCOMP 112
@@ -573,8 +575,10 @@ static void popup(Ctx *c) {
   draw_all(c);
 }
 
-static void message(Ctx *c, const char *caption, const char *msg) {
+/* Returns the id of the button: OK 241, cancel 242, yes 243, no 244. */
+static u16 message(Ctx *c, const char *caption, const char *msg, u16 flags) {
   s16 x, y, row = 46;
+  u16 two = flags & 12 ? 1 : flags & 2 ? 1 : 0, yes = flags & 12;
   erase(10, 28, 140, 104);
   frame(10, 28, 149, 131);
   text(caption, 14, 146, 31, 1);
@@ -587,10 +591,28 @@ static void message(Ctx *c, const char *caption, const char *msg) {
     msg += n;
     row += LINE;
   }
-  frame(62, 114, 98, 127);
-  text("확인", 63, 98, 115, 1);
-  tap(c, &x, &y);
+  if (!two) {
+    frame(62, 114, 98, 127);
+    text("확인", 63, 98, 115, 1);
+    tap(c, &x, &y);
+    if (c->loaded) draw_all(c);
+    return 241;
+  }
+  frame(32, 114, 68, 127);
+  text(yes ? "예" : "확인", 33, 68, 115, 1);
+  frame(92, 114, 128, 127);
+  text(yes ? "아니오" : "취소", 93, 128, 115, 1);
+  for (;;) {            /* one of the two has to be chosen */
+    tap(c, &x, &y);
+    if (c->stopped) return yes ? 244 : 242;
+    if (y >= 114 && y <= 127 && x >= 32 && x <= 68) break;
+    if (y >= 114 && y <= 127 && x >= 92 && x <= 128) {
+      if (c->loaded) draw_all(c);
+      return yes ? 244 : 242;
+    }
+  }
   if (c->loaded) draw_all(c);
+  return yes ? 243 : 241;
 }
 
 static int pressable(u8 t) {
@@ -671,6 +693,7 @@ static void table_tap(Ctx *c, const u8 *o, u16 id, s16 x, s16 y) {
         u16 tail = c->tail;
         post(c, TABLESELECTEVENT, id, (u16)(row << 8 | col));
         if (tail != c->tail) c->queue[tail].more = (u16)((x - r[0]) << 8 | (y - r[1]));
+        post(c, TABLEPENUPEVENT, id, (u16)(row << 8 | col)); /* the pen lifted */
         return;
       }
     }
@@ -690,6 +713,56 @@ static void scroll_tap(Ctx *c, u8 *o, u16 id, s16 y) {
   *(u16 *)(o + 20) = start + page - 1;
   post(c, SCROLLBAREVENT, id, (u16)start);
   if (tail != c->tail) c->queue[tail].more = (u16)(start + page - 1);
+}
+
+/* The application's menu (resource type 51): an id and a count of bars, the
+ * offsets of up to 5 bars from byte 12; a bar is 20 bytes (id, region, title,
+ * item count) and then 16 for each item (id, region, key, title). Titles are
+ * offsets in the resource. Shown as one list for the bar chosen at the top. */
+static void menu_run(Ctx *c) {
+  u16 id = be16(c->form + 24), bar = 0, size, bars, n, i;
+  const u8 *m, *b;
+  PalmEvent e;
+  if (c->dialog || !id) return;
+  m = resource(0x4356586eUL /* CVXn */, id);
+  if (!m) return;
+  size = (u16)MemPtrSize((void *)m);
+  bars = m[6] > 5 ? 5 : m[6];
+  if (!bars) return;
+  for (;;) {
+    b = m + be16(m + 14 + bar * 4);
+    n = b[10];
+    if (n > 11) n = 11;
+    erase(0, 0, 160, 15 + n * 12 + 2);
+    for (i = 0; i < bars; i++) {
+      const u8 *h = m + be16(m + 14 + i * 4);
+      u16 t = be16(h + 8), w = (u16)(bars > 3 ? 160 / 5 : 53), x = (u16)mul(i, w);
+      if (t < size) aligned((const char *)m + t, x + 1, 1, x + w - 2, 1);
+      if (i == bar) frame(x, 0, x + w - 1, 13);
+    }
+    for (i = 0; i < n; i++) {
+      u16 t = be16(b + 20 + i * 16 + 10);
+      if (t < size) aligned((const char *)m + t, 4, 16 + (u16)mul(i, 12), 156, 0);
+    }
+    frame(0, 14, 159, 16 + (u16)mul(n, 12));
+    do {
+      EvtGetEvent(&e, -1);
+      if (e.type == appStopEvent) { c->stopped = 1; return; }
+    } while (e.type != penDownEvent);
+    if (e.y >= 0 && e.y < 14 && e.x >= 0 && e.x < 160) {
+      u16 w = (u16)(bars > 3 ? 160 / 5 : 53), k = 0, x = w;
+      while (e.x >= x) { x += w; k++; }
+      if (k < bars) { bar = k; continue; }
+    }
+    break;
+  }
+  i = e.y >= 16 ? (u16)(e.y - 16) / 12 : n;
+  do {
+    EvtGetEvent(&e, -1);
+    if (e.type == appStopEvent) { c->stopped = 1; return; }
+  } while (e.type != penUpEvent);
+  draw_all(c);
+  if (i < n) post(c, MENUSELECTEVENT, be16(b + 20 + i * 16), 0);
 }
 
 static int event_get(Ctx *c, CvEvent *out) {
@@ -717,6 +790,8 @@ static int event_get(Ctx *c, CvEvent *out) {
     }
     if (e.type == appStopEvent) {
       c->stopped = 1;
+    } else if (e.type == keyDownEvent && *(u16 *)e.data == 0x0105 /* vchrMenu */) {
+      menu_run(c);
     } else if (e.type == keyDownEvent && !(*(u16 *)(e.data + 4) & commandKeyMask) &&
                field_key(c, *(u16 *)e.data)) {
       continue;
@@ -1413,9 +1488,8 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (a[2]) *(u16 *)a[2] = (u8)(a[0] >> 8);
       if (a[3]) *(u16 *)a[3] = (u8)a[0];
       return 0;
-    case 0x0316: /* MsgBoxDo(kind, caption, message, buttons): OK only */
-      message(c, (const char *)a[1], (const char *)a[2]);
-      return 1;
+    case 0x0316: /* MsgBoxDo(kind, caption, message, buttons): */
+      return message(c, (const char *)a[1], (const char *)a[2], (u16)a[3]);
     case 0x0368: /* PopupDo */
       popup(c);
       return 0;

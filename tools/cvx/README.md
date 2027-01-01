@@ -18,7 +18,7 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 
 ## State
 
-Nineteen applications, desktop build of PumpkinOS only (not tried on a phone).
+Twenty-one applications, desktop build of PumpkinOS only (not tried on a phone).
 "Play" means input beyond the first screen was tried.
 
 | application | converts | first screen | play | not done / noted missing |
@@ -35,8 +35,8 @@ Nineteen applications, desktop build of PumpkinOS only (not tried on a phone).
 | pharaoh | yes | board, walls and buttons; level and move count missing | untried | SoundOff, AlarmSoundOn |
 | godori | yes | panics | - | writes the screen address register |
 | bluemarble | no | - | - | program over 64 KB |
-| reading log | yes | counts, buttons, list with its rows | a Korean title typed, saved, kept after a restart | canvas pictures garbled; editing and deleting untried |
-| cash book | yes | buttons and total | a new entry in Korean and digits saved, kept after a restart | pictures garbled, no arrow on list buttons; editing and deleting untried |
+| reading log | yes | counts, buttons, list with its rows | add, edit (tap the row) and delete (menu) of a Korean title, kept after a restart | canvas pictures garbled |
+| cash book | yes | buttons and total | add, edit (tap the amount) and delete (menu), kept after a restart | pictures garbled, no arrow on list buttons; note pop-up of a row not shown |
 | ARam (alarm) | yes | settings screen | untried | arrows, default message and toggle marks missing; no alarm |
 | ACON | yes | black screen | - | cause not looked into |
 | subway, puzzle bobble, bible, picture viewer, UTF-8 font library | no | - | - | program over 64 KB; the viewer also looks for the library |
@@ -47,6 +47,9 @@ Dialog boxes (resource type 52) are laid out like forms (type 50). Forms are
 copied to RAM so that a program can write into its components. Buttons, check
 boxes, tables with their draw callback, scroll bars and one-line fields are
 drawn and take taps; fields take Korean (CP949) from the system keyboard. Not
+The menu button of the system
+opens the application's menu (resource type 51); an item arrives as
+MENUSELECTEVENT. Message boxes have OK, OK/cancel or yes/no buttons. Not
 there: list components, fields of several lines, pop-up lists. A light grey
 rectangle over text (the highlight of a row) is shown as a frame.
 
@@ -86,7 +89,7 @@ storage is not tried.
   "CellVic 진단: <name>", as a hexadecimal number (trap, then call number). The
   memo is rewritten on the next run.
 
-Not done: menus (help, about), CVD files, shared libraries, sound, network,
+Not done: CVD files, shared libraries, sound, network,
 several component types. The thick lines between the 3x3 sudoku boxes are
 drawn by the runtime, not by the application's form.
 
