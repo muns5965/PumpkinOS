@@ -16,30 +16,74 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 * `runtime.c` relocates the program on the heap, redirects its system call
   stubs (`moveq #n,d0; trap #1..7`) to C functions and calls its `AppMain`.
 
-## State
+## 앱별 호환성
 
-Twenty-one applications, desktop build of PumpkinOS only (not tried on a phone).
-"Play" means input beyond the first screen was tried.
+2027-01-01, 모듈 버전 3, PumpkinOS PC 빌드에서 22개 파일을 다시 변환·실행한 결과입니다.
+"조작 확인"은 첫 화면 이후를 PC에서 시험한 범위이며, 휴대폰 시험 결과는 아닙니다.
+이름과 버전은 `.cvx` 머리말의 값입니다.
 
-| application | converts | first screen | play | not done / noted missing |
+| 앱 | 버전 | 변환 | 첫 화면 | 조작 확인 |
 |---|---|---|---|---|
-| sudoku | yes | ok | cell and button input | menus |
-| chess | yes | ok | a move and the reply | FMSetFont, 045a |
-| janggi | yes | menu | start shows the board as on the device; a pawn moves | FMSetFont and menus untried |
-| freecell | yes | ok | new game deals | FMSetFont; card moves untried |
-| sachunsung | yes | ok (greys) | tiles appear; matching untried | InvRec |
-| vexed | yes | ok, with the button pictures | one block move | FMSetFont |
-| omok | yes | ok | stones are placed | CheckBoxSelectOn, SetPatternFill |
-| alba | yes | title and board in greys | play untried | FMSetFont, strx_printv |
-| clock | yes | time, calendar and lunar date | untried | FMSetFont; words of another program's tables are not seen |
-| pharaoh | yes | board, walls and buttons; level and move count missing | untried | SoundOff, AlarmSoundOn |
-| godori | yes | panics | - | writes the screen address register |
-| bluemarble | no | - | - | program over 64 KB |
-| reading log | yes | counts, buttons, list with its rows | add, edit (tap the row) and delete (menu) of a Korean title, kept after a restart | dates show as 2026/12/31, not 년 월 일 |
-| cash book | yes | buttons and total | add, edit (tap the amount) and delete (menu), kept after a restart | note pop-up of a row not shown |
-| ARam (alarm) | yes | settings screen | untried | arrows, default message and toggle marks missing; no alarm |
-| ACON | yes | black screen | - | cause not looked into |
-| subway, puzzle bobble, bible, picture viewer, UTF-8 font library | no | - | - | program over 64 KB; the viewer also looks for the library |
+| 오목 | 1.0 | O | 정상 | 착수, 컴퓨터 승리 알림 |
+| PHARAOH | 1.0.R3 | O | 정상 | 레벨 0 선택 창의 OK·취소 |
+| Vexed | 1.05 | O | 정상 | 블록 이동 |
+| SUDOKU | 1.0 | O | 정상 | 칸·숫자 버튼 입력 |
+| 체스 | 0.1 | O | 정상 | 한 수와 응수 |
+| 2인용장기판 | 0.85 | O | 정상 | 시작, 졸 이동 |
+| Freecell | 2.1p2 | O | 정상 | 새 게임 배치 (카드 이동 미시험) |
+| 사천성 | 1.0 | O | 정상 | 타일 표시 (짝 맞추기 미시험) |
+| 부루마불 4XG | 1.0C 4XG | O | 정상 | 미시험 |
+| 알바가자! | 2.0 | O | 정상 | 미시험 |
+| 탁상시계 | 1.0 | O | 정상 | 미시험 |
+| ARAM | 1.3 | O | 설정 화면 | 미시험 (알람 없음) |
+| 메모장PLUS | 1.0 | O | 정상 | 등록·수정·삭제, 재실행 유지 |
+| 독서기록 | 1.0 | O | 정상 | 등록·수정·삭제, 재실행 유지 |
+| 금전출납부 | 1.5 정식 | O | 정상 | 등록·수정·삭제, 재실행 유지 |
+| 지하철PLUS | 1.9 | O | 노선도 | 미시험 |
+| MY D@YS | 1.1 | O | **초기화 오류** (빈 저장소) | - |
+| 피그뷰 | 1.21 | O | **정보 테이블 작성 오류** | - |
+| ACON | 1.0 | O | **검은 화면** | - |
+| 고도리 | 1.0 | O | **중단** (화면 주소 레지스터 접근) | - |
+| 퍼즐버블 | 1.0 | O | **중단** (잘못된 주소 0xA0에 쓰기) | - |
+| UTF8 FontLib | 0.21 | **X** (프로그램이 너무 큼) | - | - |
+
+## 지원되지 않는 기능
+
+- 효과음, 알람 (`SoundOn`, `SoundOff`, `SetAlarm`, `AlarmSoundOn`)
+- 도움말·정보 창 (`ShowHelpMessage`, `ShowAbout`)
+- 적외선 전송, 다른 앱 호출, 암호 상자, 전원·시스템 도구
+- 화면 직접 접근과 일부 그리기 (`GetScreenMem`, `LCDPutChar`, `DrawArc`, `DrawVector`)
+- CVD 내보내기, 공유 라이브러리, 네트워크, 목록 컴포넌트, 여러 줄 입력칸
+
+### 앱별 미구현 호출
+
+프로그램 코드에서 참조하지만 실행기에 없는 호출입니다. 참조한다고 해서 반드시 실행되는 것은
+아니며, 구현된 호출도 동작이 기기와 다를 수 있습니다. 번호만 있는 것은 이름을 확인하지 못한 호출입니다.
+
+| 앱 | 미구현 호출 |
+|---|---|
+| 오목 | ShowHelpMessage, SoundOn |
+| PHARAOH | ShowAbout, ShowHelpMessage, SoundOff, GetSysUID, AlarmSoundOn |
+| Vexed | ShowAbout, ShowHelpMessage |
+| SUDOKU | 0x0254, ShowAbout, ShowHelpMessage |
+| 체스 | ShowAbout, ShowHelpMessage, AlarmSoundOn |
+| 2인용장기판 | ShowAbout, ShowHelpMessage |
+| Freecell | ExchangeRec, DrawArc, DrawVector, 0x0458, 0x0459, ShowAbout, ShowHelpMessage, SoundOn |
+| 사천성 | 없음 |
+| 부루마불 4XG | TableSetLoadCallback, ShowAbout, FormSetTitle, Mfabs, SystemToolEnable, SystemToolDisable, ShowHelpMessage, UseNilEvent |
+| 알바가자! | ExchangeRec, DrawArc, DrawVector, 0x0458, 0x0459, ShowHelpMessage, SoundOn, SoundOff, GetSysUID |
+| 탁상시계 | PowerCtrlEnable, PowerCtrlDisable, ShowHelpMessage |
+| ARAM | 0x0257, 0x0258, 0x0259, 0x042c, 0x042e, 0x042f, 0x0441, 0x0442, 0x0443, 0x0444, 0x044d, 0x0473, 0x0474, 0x0475, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, SetAppAlert, KillAppAlert, IsLcdDeviceOn, FormSetTitle, GetSysValue, ShowHelpMessage, RequestToApplication, SoundOff, GetSysUID |
+| 메모장PLUS | ComponentEventHandler, GRPutDefaultBitmap, 0x042c, 0x042e, 0x042f, GetAppInfoWithAID, GetOrgAppID, IrSendDBRecords, GetAddrInfo, GetPWBoxDo, ShowHelpMessage, RequestToApplication, ChangeToApplication |
+| 독서기록 | 0x044d, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, GetOrgAppID, ShowHelpMessage, RequestToApplication |
+| 금전출납부 | 0x044d, 0x045c, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, GetSystemToolStatus, GetOrgAppID, FormSetTitle, IrSendDBRecords, SystemToolEnable, SystemToolDisable, GetAddrInfo, ShowHelpMessage, RequestToApplication, ChangeToApplication |
+| 지하철PLUS | GetAppInfoWithAID, SystemToolEnable, SystemToolDisable, ShowHelpMessage, ChangeToApplication |
+| MY D@YS | GetScreenMem, ButtonGroupSetMultiSelectMode, ComponentEventHandler, GRPutDefaultBitmap, 0x042c, 0x042e, 0x042f, EventPutKeyboardEvent, DBMGetCompInfoCats, GetAppInfoWithAID, GetOrgAppID, FMTruncateString_NoWR, FontShrinkDrawString_NoWR, DBMMoveCategory, FormSetTitle, FMGetStringHeight, IrSendDBRecords, GetAddrInfo, GetPWBoxDo, ShowHelpMessage, RequestToApplication, ChangeToApplication, SetAlarm, SoundOff, LunarToSolarDay, AlarmSoundOn |
+| 피그뷰 | GetScreenMem, GetDisplayX, GetLogicalY, LCDPutChar, 0x0460, 0x0461, 0x0462, FindLibrary, FMGetStringHeight, FMGetCursorPos, SystemToolEnable, SystemToolDisable, GetPWBoxDo, GetPasswordStatus, ShowHelpMessage, RequestToApplication, ChangeToApplication, GetSecShowMode |
+| ACON | 0x044d, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, GetSystemToolStatus, GetOrgAppID, FormSetTitle, SystemToolEnable, ShowHelpMessage, GetSysOwner |
+| 고도리 | GetSystemToolStatus, SystemToolEnable, SystemToolDisable |
+| 퍼즐버블 | 0x045c, Mpow, SystemToolEnable, SystemToolDisable, SoundOn |
+| UTF8 FontLib | ChangeToApplication |
 
 ## Forms, dialogs and input
 
@@ -50,7 +94,7 @@ drawn and take taps; fields take Korean (CP949) from the system keyboard. Not
 The menu button of the system
 opens the application's menu (resource type 51); an item arrives as
 MENUSELECTEVENT. Message boxes have OK, OK/cancel or yes/no buttons. Not
-there: list components, fields of several lines, pop-up lists. A light grey
+there: list components, fields of several lines. A light grey
 rectangle over text (the highlight of a row) is shown as a frame.
 
 Borders follow the BorderStyle of a component (dotted, rounded), fields have a
