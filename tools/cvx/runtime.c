@@ -34,6 +34,11 @@ void FrmDrawForm(void *form);
 void FrmDeleteForm(void *form);
 u16 SysAppStartup(s16 **info, void **prev, void **globals);
 u16 SysAppExit(s16 *info, void *prev, void *globals);
+void WinDrawBitmap(void *bitmap, s16 x, s16 y);
+void WinDrawRectangle(const Rect *r, u16 corner);
+void WinEraseLine(s16 x1, s16 y1, s16 x2, s16 y2);
+u32 TimGetTicks(void);
+u16 SysTaskDelay(s32 ticks);
 extern void cvdisp(void);
 
 #define penDownEvent 1
@@ -42,6 +47,8 @@ extern void cvdisp(void);
 typedef struct { s16 type; u8 penDown, tapCount; s16 x, y; u8 data[16]; } PalmEvent;
 
 /* CellVic event numbers (Guiall.h) */
+#define PENDOWNEVENT 3
+#define PENUPEVENT 4
 #define FORMLOADEVENT 9
 #define COMPONENTSELECTEVENT 16
 #define POPUPCLOSEEVENT 29
@@ -278,6 +285,10 @@ static int event_get(Ctx *c, CvEvent *out) {
       c->stopped = 1;
     } else if (e.type == penDownEvent && (down = hit(c, e.x, e.y)) != 0) {
       if (!is_cell(&c->comp[down - 1])) invert_inside(&c->comp[down - 1]);
+    } else if ((e.type == penDownEvent || (e.type == penUpEvent && !down)) &&
+               e.x >= 0 && e.x < 160 && e.y >= 0 && e.y < 160) {
+      /* outside the components: the program gets the pen itself */
+      post(c, e.type == penDownEvent ? PENDOWNEVENT : PENUPEVENT, 0, (u16)(e.x << 8 | e.y));
     } else if (e.type == penUpEvent && down) {
       u16 i = down, old = c->selected;
       down = 0;
@@ -303,12 +314,137 @@ static Comp *component(Ctx *c, u32 handle) {
   return 0;
 }
 
+/* PutRec: one bit a pixel, and the rows follow each other without any padding
+ * to a byte. It becomes a version 0 Palm bitmap, whose rows are words. */
+static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, int invert) {
+  u16 row_bytes, size, i, j;
+  u32 bit = 0;
+  u8 *b, *row;
+  if (!src || !w || !h || w > 160 || h > 160) return;
+  row_bytes = (u16)((w + 15) / 16 * 2);
+  size = (u16)(16 + row_bytes * h); /* 3216 at most */
+  b = MemPtrNew(size);
+  if (!b) return;
+  MemSet(b, size, 0);
+  ((u16 *)b)[0] = w;
+  ((u16 *)b)[1] = h;
+  ((u16 *)b)[2] = row_bytes;
+  row = b + 16;
+  for (j = 0; j < h; j++, row += row_bytes) {
+    for (i = 0; i < w; i++, bit++) {
+      int on = (src[bit >> 3] >> (7 - (u16)(bit & 7))) & 1;
+      if (on != invert) row[i >> 3] |= (u8)(0x80 >> (i & 7));
+    }
+  }
+  WinDrawBitmap(b, x, y);
+  MemPtrFree(b);
+}
+
+static char *number(char *p, char *end, u32 v, u16 base, int negative, u16 width, char pad) {
+  char digits[12];
+  u16 n = 0;
+  do {
+    /* long division by hand: there is no libgcc here */
+    u32 q = 0;
+    u16 d = 0, bit;
+    for (bit = 32; bit > 0; bit--) {
+      d = (u16)(d << 1 | ((v >> (bit - 1)) & 1));
+      if (d >= base) { d -= base; q |= 1UL << (bit - 1); }
+    }
+    digits[n++] = (char)(d < 10 ? '0' + d : 'A' + d - 10);
+    v = q;
+  } while (v);
+  if (negative) digits[n++] = '-';
+  while (width > n && p < end) { *p++ = pad; width--; }
+  while (n && p < end) *p++ = digits[--n];
+  return p;
+}
+
+/* SnPrintf with %d %u %x %X %c %s, a width and l; the arguments are 4 bytes. */
+static u16 format(char *out, u32 size, const char *f, const u32 *a) {
+  char *p = out, *end;
+  if (!out || !size || !f) return 0;
+  end = out + size - 1;
+  while (*f && p < end) {
+    u16 width = 0;
+    char pad = ' ';
+    if (*f != '%') { *p++ = *f++; continue; }
+    f++;
+    if (*f == '0') pad = '0';
+    while (*f >= '0' && *f <= '9') width = (u16)(width * 10 + *f++ - '0');
+    while (*f == 'l') f++;
+    switch (*f) {
+      case 'd': {
+        s32 v = (s32)*a++;
+        p = number(p, end, v < 0 ? (u32)-v : (u32)v, 10, v < 0, width, pad);
+        break;
+      }
+      case 'u': p = number(p, end, *a++, 10, 0, width, pad); break;
+      case 'x': case 'X': p = number(p, end, *a++, 16, 0, width, pad); break;
+      case 'c': *p++ = (char)*a++; break;
+      case 's': {
+        const char *v = (const char *)*a++;
+        while (v && *v && p < end) *p++ = *v++;
+        break;
+      }
+      case 0: continue;
+      default: *p++ = *f; break;
+    }
+    f++;
+  }
+  *p = 0;
+  return (u16)(p - out);
+}
+
+static void box(u16 grey, s16 x, s16 y, s16 w, s16 h) {
+  Rect r = { x, y, w, h };
+  if (grey) WinDrawRectangle(&r, 0);
+  else WinEraseRectangle(&r, 0);
+}
+
+static void line(u16 grey, s16 x1, s16 y1, s16 x2, s16 y2) {
+  if (grey) WinDrawLine(x1, y1, x2, y2);
+  else WinEraseLine(x1, y1, x2, y2);
+}
+
+/* An outline: for each row the widest x inside the ellipse, joined to the
+ * row before so that there are no gaps. Only 16 x 16 bit multiplications. */
+static u32 mul(u16 a, u16 b) {
+  u32 r = a;
+  __asm__("mulu.w %1,%0" : "+d"(r) : "d"(b));
+  return r;
+}
+
+static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry) {
+  s16 dy, x, prev = -1;
+  u32 limit;
+  if (rx > 120 || ry > 120) return;
+  limit = mul(rx * rx + rx, ry * ry);
+  for (dy = (s16)ry; dy >= 0; dy--) {
+    x = (s16)rx;
+    while (x > 0 && mul(x * x, ry * ry) + mul(dy * dy, rx * rx) > limit) x--;
+    if (prev < 0) {
+      line(grey, cx - x, cy - dy, cx + x, cy - dy);
+      line(grey, cx - x, cy + dy, cx + x, cy + dy);
+    } else {
+      s16 from = prev < x ? prev + 1 : x;
+      line(grey, cx - x, cy - dy, cx - from, cy - dy);
+      line(grey, cx + from, cy - dy, cx + x, cy - dy);
+      line(grey, cx - x, cy + dy, cx - from, cy + dy);
+      line(grey, cx + from, cy + dy, cx + x, cy + dy);
+    }
+    prev = x;
+  }
+}
+
 u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   Comp *p;
   switch (sel) {
     case 0x0306: /* SystemHandleEvent */
     case 0x0317: /* MenuHandleEvent */
       return 0;
+    case 0x062b: /* GUIInit */
+      return 1;
     case 0x030e: /* FormGo */
       post(c, FORMLOADEVENT, (u16)a[0], 0);
       return 1;
@@ -353,6 +489,52 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return 0;
     case 0x051a: /* sLmalloc */
       return (u32)MemPtrNew(a[0]);
+    case 0x035b: /* LabelSetLabel(component, text, draw) */
+      p = component(c, a[0]);
+      if (p) {
+        p->label = (const char *)a[1];
+        if ((u8)a[2]) draw(c, (u16)(p - c->comp));
+      }
+      return 0;
+    case 0x0405: /* ClearScreen(grey) */
+      box((u16)a[0], 0, 0, 160, 160);
+      return 0;
+    case 0x0409: /* PutRec(bitmap, x, y, width, height, style, invert) */
+      put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] != 0);
+      return 0;
+    case 0x040c: /* ClearRec(grey, x, y, width, height, style) */
+      box((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
+      return 0;
+    case 0x0513: /* RefTimeRead, taken to be in milliseconds */
+      SysTaskDelay(1);
+      {
+      u32 t = TimGetTicks();
+      return (t << 3) + (t << 1);
+    }
+    case 0x0515: /* RefTimeDiff(begin, end) */
+      return a[1] - a[0];
+    case 0x052c: /* GetCurAppID */
+      return 1;
+    case 0x0545: /* SnPrintf(buffer, size, format, ...) */
+      return format((char *)a[0], a[1], (const char *)a[2], a + 3);
+    case 0x063c: /* FMDrawString(x, y, text) */
+      if (a[2]) WinDrawChars((const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
+      return 0;
+    case 0x0428: /* DrawLine(grey, x1, y1, x2, y2, dots, style) */
+      line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
+      return 0;
+    case 0x0414: /* DrawRec(grey, x1, y1, x2, y2, dots, style) */
+      line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[2]);
+      line((u16)a[0], (s16)a[1], (s16)a[4], (s16)a[3], (s16)a[4]);
+      line((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[1], (s16)a[4]);
+      line((u16)a[0], (s16)a[3], (s16)a[2], (s16)a[3], (s16)a[4]);
+      return 0;
+    case 0x0415: /* DrawCircle(grey, x, y, radius, style) */
+      ellipse((u16)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[3]);
+      return 0;
+    case 0x0416: /* DrawEllipse(grey, x, y, x radius, y radius, style) */
+      ellipse((u16)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
+      return 0;
     case 0x0601: /* EventGet */
       return event_get(c, (CvEvent *)a[0]);
     default:     /* help, about, application ID: not done yet */
@@ -407,6 +589,8 @@ static void run(void) {
 
   for (i = 0; i < relocs; i++) {
     u32 at = be32(reloc + i * 8) + (i < text_relocs ? 0 : text_size);
+    /* only 32 bit absolute ones; PC relative branches are right as they are */
+    if ((reloc[i * 8 + 7] & 0xe0) != 0x40) continue;
     if (at + 4 <= load_size) *(u32 *)(image + at) += (u32)image;
   }
   *(u16 *)c->trampoline = 0x227c;       /* move.l #c,a1 */

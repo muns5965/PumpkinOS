@@ -13,13 +13,13 @@ def die(msg):
 def program(d):
     """Finds the a.out header (OMAGIC). A loader of a length which varies comes
     before it; the file header at 0x14 says where the resources start, which is
-    right after the program and its relocations."""
+    after the program and its relocations."""
     if len(d) < 0x40:
         die('not a CellVic application')
     res_at = struct.unpack_from('>I', d, 0x14)[0]
     for at in range(0x40, min(len(d) - 32, 0x1000), 2):
         magic, text, data, bss, _, entry, trsize, drsize = struct.unpack_from('>8I', d, at)
-        if magic == 0x20107 and not entry and at + 32 + text + data + trsize + drsize == res_at:
+        if magic == 0x20107 and not entry and at + 32 + text + data + trsize + drsize <= res_at:
             return at + 32, text, data, bss, trsize, drsize
     die('no program found: not a CellVic application')
 
@@ -29,7 +29,7 @@ def main(code_path, cvx_path, prc_path):
     d = open(cvx_path, 'rb').read()
     start, text, data, bss, trsize, drsize = program(d)
     relocs = d[start + text + data: start + text + data + trsize + drsize]
-    res = d[start + text + data + trsize + drsize:]
+    res = d[struct.unpack_from('>I', d, 0x14)[0]:]
     if text + data > 0xfff0:
         die('too large program')
 

@@ -38,6 +38,11 @@
         trapfn FrmDeleteForm, 0xA170, 2
         trapfn SysAppStartup, 0xA08F, 6
         trapfn SysAppExit, 0xA090, 6
+        trapfn WinDrawBitmap, 0xA226, 4
+        trapfn WinDrawRectangle, 0xA218, 3
+        trapfn WinEraseLine, 0xA215, 4
+        trapfn TimGetTicks, 0xA0F7, 0
+        trapfn SysTaskDelay, 0xA0A0, 2
 
 | Every CellVic system call of the application lands here. The stub did
 | "jsr trampoline" followed by a word with (trap << 8 | number); the

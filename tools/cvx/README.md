@@ -18,11 +18,18 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 
 ## State
 
-Tried with one application, a sudoku: the screen, cell and button input, the
-puzzle lists and message boxes work in the desktop build of PumpkinOS.
+Tried with six applications on the desktop build of PumpkinOS (not on a phone):
 
-Not done: menus (help, about), saving data, other component types, databases,
-drawing, sound, network. Only the calls the sudoku makes are implemented; any
-other call returns 0, so other applications will most likely not work.
-The thick lines between the 3×3 boxes are drawn by the runtime, not by the
-application's form.
+| application | result |
+|---|---|
+| sudoku | screen, cell and button input, puzzle lists, message boxes |
+| vexed | first level shows, one block move works; bottom buttons clipped, extra labels |
+| omok | board shows, tapping places stones; menus and saving not done |
+| clock | screen shows; date and time are not read |
+| pharaoh | only the bottom buttons show |
+| alba (accounts book) | shows "GetAppStatusInfo" error, then panics reading address 0 |
+
+Not done: menus (help, about), saving data, databases, date and time, sound,
+network, several component types. Any call that is not implemented returns 0.
+The thick lines between the 3x3 sudoku boxes are drawn by the runtime, not by
+the application's form.
