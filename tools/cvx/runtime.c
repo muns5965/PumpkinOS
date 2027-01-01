@@ -71,6 +71,8 @@ extern void cvdisp(void);
 #define keyDownEvent 4
 #define commandKeyMask 0x0008
 #define appStopEvent 22
+#define COLORS 23
+#define ENTRY 52
 typedef struct { s16 type; u8 penDown, tapCount; s16 x, y; u8 data[16]; } PalmEvent;
 
 /* CellVic event numbers (Guiall.h) */
@@ -153,11 +155,14 @@ typedef struct {
   u16 fill;                     /* SetPatternFill: rectangles are filled */
   u16 back, border, space;      /* and what SetPatternFill4 says with it */
   u16 window_w, window_h;
-  /* Colours for chosen 17x17 pictures (CVXp: count, then for each a checksum and 16 r, g, b):
-   * a palette index for every picture and grey, and for the one buffer they
-   * are drawn to, which of them each pixel came from. */
+  /* Colours (CVXp: count, areas; for each picture a checksum, 0 for any, a
+   * width, a height and 16 r, g, b; for each area x1 y1 x2 y2, which pixels
+   * (0 white, 1 black) and r, g, b): a palette index for every picture and
+   * grey, and for the one buffer they are drawn to, which of them each pixel
+   * came from. seen: where the pictures were, to know parts of them. */
   const u8 *colors;
-  u8 ramp[8][16];
+  u8 ramp[COLORS + 1][16];
+  const u8 *seen[COLORS];
   u8 *cmap;
   const u8 *cmap_of;
   u16 cmap_w, cmap_h;
@@ -560,6 +565,8 @@ static void title_icon(Ctx *c) {
   if (put_picture(&at, be16(c->mem + 20))) WinDrawLine(17, 15, 159, 15);
 }
 
+static void color_areas(Ctx *c);
+
 static void draw_all(Ctx *c) {
   u16 i;
   if (!c->mem) return;
@@ -583,6 +590,7 @@ static void draw_all(Ctx *c) {
   c->laying = 0;
   box_lines(c);
   if (!c->dialog) title_icon(c);
+  color_areas(c);
   for (i = 0; i < c->ngrey; i++) shade(c->grey[i][0], c->grey[i][1], c->grey[i][2], c->grey[i][3]);
   c->ngrey = 0;
 }
@@ -1380,6 +1388,7 @@ static int event_get(Ctx *c, CvEvent *out) {
       if (c->comp[i - 1].type != TABLEC) {
         draw(c, i - 1);
         box_lines(c);
+        color_areas(c);
       }
     } else {
       SysHandleEvent(&e);
@@ -1475,34 +1484,85 @@ static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int i
 }
 
 static u8 color_of(Ctx *c, const u8 *src, u16 w, u16 h) {
-  u16 k, q = 0, n;
-  if (!c->colors || !src || w != 17 || h != 17) return 0;
-  for (k = 0; k < 145; k++) q = (u16)((q << 1 | q >> 15) + src[k]);
+  u16 k, i, q = 0, n, len;
+  int summed = 0;
+  if (!c->colors || !src || !w || !h || w > 160 || h > 160) return 0;
   n = be16(c->colors);
-  for (k = 0; k < n && k < 7; k++)
-    if (be16(c->colors + 2 + k * 50) == q) return (u8)(k + 1);
+  if (n > COLORS) return 0;
+  len = (u16)((u16)((u16)mul(w, h) + 1) >> 1);
+  for (k = 0; k < n; k++) {
+    const u8 *e = c->colors + 4 + k * ENTRY;
+    u16 want = be16(e);
+    if (e[2] != w || e[3] != h) continue;
+    if (want && !summed) {
+      for (i = 0; i < len; i++) q = (u16)((q << 1 | q >> 15) + src[i]);
+      summed = 1;
+    }
+    if (want && want != q) continue;
+    if (want) c->seen[k] = src;
+    return (u8)(k + 1);
+  }
+  /* the lower rows of a picture already seen, as it falls into place */
+  for (k = 0; k < n; k++) {
+    const u8 *e = c->colors + 4 + k * ENTRY;
+    if (e[2] == w && h < e[3] && c->seen[k] && src > c->seen[k] &&
+        src + len <= c->seen[k] + ((u16)((u16)mul(w, e[3]) + 1) >> 1))
+      return (u8)(k + 1);
+  }
   return 0;
+}
+
+static u8 rgb_index(const u8 *p) {
+  RGBColor rgb;
+  rgb.index = 0;
+  rgb.r = p[0];
+  rgb.g = p[1];
+  rgb.b = p[2];
+  return (u8)WinRGBToIndex(&rgb);
 }
 
 /* a colour for each grey of each picture; row 0 is plain grey */
 static void load_colors(Ctx *c) {
   u16 k, v, n;
-  RGBColor rgb;
   c->colors = resource(0x43565870UL /* CVXp */, 1000);
   if (!c->colors) return;
   n = be16(c->colors);
-  for (k = 0; k < 8; k++)
+  for (k = 0; k <= n && k <= COLORS; k++)
     for (v = 0; v < 16; v++) {
-      rgb.index = 0;
-      rgb.r = rgb.g = rgb.b = (u8)(255 - v * 17);
-      if (k && k <= n) {
-        const u8 *p = c->colors + 2 + (k - 1) * 50 + 2 + v * 3;
-        rgb.r = p[0];
-        rgb.g = p[1];
-        rgb.b = p[2];
-      }
-      c->ramp[k][v] = (u8)WinRGBToIndex(&rgb);
+      if (k) c->ramp[k][v] = rgb_index(c->colors + 4 + (k - 1) * ENTRY + 4 + v * 3);
+      else c->ramp[0][v] = (u8)(grey_index((u8)v) >> 8);
     }
+}
+
+/* Areas of the screen in which white or black becomes a colour: what the
+ * system draws itself, such as buttons and the program's icon. */
+static void color_areas(Ctx *c) {
+  static const u8 black[3] = { 0, 0, 0 };
+  const u8 *a;
+  u16 k, n, coords, dark;
+  if (!c->colors || c->dialog) return;
+  n = be16(c->colors + 2);
+  a = c->colors + 4 + be16(c->colors) * ENTRY;
+  dark = rgb_index(black);
+  coords = WinSetCoordinateSystem(144);     /* double */
+  for (k = 0; k < n; k++, a += 8) {
+    u16 from_colour = a[4] ? dark : 0;
+    u8 old = WinSetForeColor((u16)(rgb_index(a + 5) << 8));
+    s16 x, y, x2 = (a[2] << 1) + 1, y2 = (a[3] << 1) + 1;
+    for (y = a[1] << 1; y <= y2; y++) {
+      s16 from = -1;
+      for (x = a[0] << 1; x <= x2 + 1; x++) {
+        int hit = x <= x2 && (u8)WinGetPixel(x, y) == from_colour;
+        if (hit && from < 0) from = x;
+        if (!hit && from >= 0) {
+          WinDrawLine(from, y, x - 1, y);
+          from = -1;
+        }
+      }
+    }
+    WinSetForeColor((u16)old << 8);
+  }
+  WinSetCoordinateSystem(coords);
 }
 
 /* the same picture as put_image, 8 bit, in the colours */
@@ -1528,7 +1588,7 @@ static int put_colored(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h) {
   for (j = 0; j < h; j++, row += row_bytes)
     for (i = 0; i < w; i++, n++) {
       u8 v = (n & 1) ? src[n >> 1] & 15 : src[n >> 1] >> 4;
-      row[i] = c->ramp[(map ? map[n] : one) & 7][v];
+      row[i] = c->ramp[map ? map[n] : one][v];
     }
   WinDrawBitmap(b, x, y);
   MemPtrFree(b);

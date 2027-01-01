@@ -1,8 +1,20 @@
-# checksum of a 17x17 picture, then the colour (rrggbb) of each grey 0 (white) .. 15 (black)
-5134 ffffff fe85cb fe85cb fe85cb fe85cb fa53b6 fd71c2 fc57b5 eb2991 eb2991 eb2991 eb2991 070204 070204 070204 000000  # hexagon
-12662 ffffff 96fbfc 65fbfd 59f9fd 10f6fb 0af3f9 06f2f8 03e2f1 00c3d3 02b5c8 0098a8 007684 083033 01272d 01090a 000000  # diamond
-15828 ffffff 028e2c 028e2c 028e2c 028e2c 028e2c 028e2c 028e2c 02d45d 01db54 02b946 019533 024f13 014b11 000a02 000000  # square
-27977 ffffff f77c84 f77c84 f77c84 fd6a6d fd6a6d fc4b53 f83741 f51727 d91222 be0d1b b70b18 b70b18 4e0206 3b0203 000000  # barrel
-38878 ffffff fef311 fbe605 f8d604 eec402 e6b902 ba8c00 d3ab01 957200 634a00 6c5000 4f3800 6a4800 0c0700 090704 000000  # circle
-45666 ffffff ae68fa ae68fa ae68fa ae68fa ae68fa ae68fa a65af9 a052f8 7f2bce 7f2bce 641eab 2e094a 2f084a 070606 000000  # rhombus
-44015 ffffff fdcd22 fdcd22 fdcd22 fdcd22 fdbd0a fcb609 fa9c06 f69e04 d27701 b86201 e97d01 653200 261300 060503 000000  # triangle
+# checksum (0: any), size, then the colour of each grey 0 (white) .. 15 (black)
+5134 17x17 ffffff fe85cb fe85cb fe85cb fe85cb fa53b6 fd71c2 fc57b5 eb2991 eb2991 eb2991 eb2991 070204 070204 070204 000000  # hexagon
+12662 17x17 ffffff 96fbfc 65fbfd 59f9fd 10f6fb 0af3f9 06f2f8 03e2f1 00c3d3 02b5c8 0098a8 007684 083033 01272d 01090a 000000  # diamond
+15828 17x17 ffffff 028e2c 028e2c 028e2c 028e2c 028e2c 028e2c 028e2c 02d45d 01db54 02b946 019533 024f13 014b11 000a02 000000  # square
+27977 17x17 ffffff f77c84 f77c84 f77c84 fd6a6d fd6a6d fc4b53 f83741 f51727 d91222 be0d1b b70b18 b70b18 4e0206 3b0203 000000  # barrel
+38878 17x17 ffffff fef311 fbe605 f8d604 eec402 e6b902 ba8c00 d3ab01 957200 634a00 6c5000 4f3800 6a4800 0c0700 090704 000000  # circle
+45666 17x17 ffffff ae68fa ae68fa ae68fa ae68fa ae68fa ae68fa a65af9 a052f8 7f2bce 7f2bce 641eab 2e094a 2f084a 070606 000000  # rhombus
+44015 17x17 ffffff fdcd22 fdcd22 fdcd22 fdcd22 fdbd0a fcb609 fa9c06 f69e04 d27701 b86201 e97d01 653200 261300 060503 000000  # triangle
+22185 14x14 ffffff ffbebe fba9a9 f89393 f47e7e f16868 ed5353 ea3d3d e62828 d62222 c71d1d b71717 a71111 970b0b 880606 780000  # X button: red
+1784 14x14 ffffff dcebff bcd2ff 9cb9ff 7ca0ff 5c87ff 3c6eff 3060f4 2452e9 1844de 0c36d3 0028c8 0020ac 001991 001276 000a5a  # save button: blue
+57998 14x14 ffffff ffeb96 fde080 fcd56b faca55 f8c03f f7b52a f5aa14 e29a10 cf8a0c bc7a08 a96a04 965a00 784800 5a3500 3c2300  # sound button: gold
+0 8x14 081048 081944 082240 082b3c 083438 083438 083438 083438 083438 083438 083438 106739 189a3a 20cc3b 28ff3c 28ff3c  # score digits
+0 3x102 ffffff ffe6b4 ffdb9a ffcf81 ffc467 ffb84d ffad33 ffa11a ff9600 ff8b00 ff7f00 ff7400 ff6800 ff5d00 ff5100 ff4600  # bonus gauge
+# score panel behind the digits
+area 86 0 159 14 white 081048
+# the button "새로"
+area 21 2 38 12 white b8ecfa
+# the program's icon: blue roof, cream house
+area 0 0 15 6 black 1460d0
+area 0 7 15 16 white fff4c8

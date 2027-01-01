@@ -69,14 +69,24 @@ def main(code_path, cvx_path, prc_path):
                 for i, at in enumerate(range(0, len(image), 0x8000))]
     entries += [(b'CVXb', i, blob) for i, blob in pictures]
     entries += [(b'CVXn', i, blob) for i, blob in menus]
-    # optional colours: lines of a checksum and 16 rrggbb for 17x17 pictures
+    # optional colours, one line each:
+    #   checksum WxH rrggbb*16          pictures of 16 greys (checksum 0: any)
+    #   area x1 y1 x2 y2 white|black rrggbb
     if os.environ.get('CVX_COLORS'):
-        rows = [line.split('#')[0].split()
-                for line in open(os.environ['CVX_COLORS']) if line.split('#')[0].strip()][:7]
-        assert all(len(r) == 17 for r in rows), 'colours: a checksum and 16 rrggbb'
-        entries.append((b'CVXp', 1000, struct.pack('>H', len(rows))
-                        + b''.join(struct.pack('>H', int(r[0])) + bytes.fromhex(''.join(r[1:]))
-                                   for r in rows)))
+        pics, areas = [], []
+        for line in open(os.environ['CVX_COLORS']):
+            f = line.split('#')[0].split()
+            if not f:
+                continue
+            if f[0] == 'area':
+                assert len(f) == 7 and f[5] in ('white', 'black'), line
+                areas.append(struct.pack('>5B', *map(int, f[1:5]), f[5] == 'black') + bytes.fromhex(f[6]))
+            else:
+                assert len(f) == 18, line
+                w, h = map(int, f[1].split('x'))
+                pics.append(struct.pack('>HBB', int(f[0]), w, h) + bytes.fromhex(''.join(f[2:])))
+        assert len(pics) <= 23, 'too many coloured pictures'
+        entries.append((b'CVXp', 1000, struct.pack('>HH', len(pics), len(areas)) + b''.join(pics + areas)))
     head = title.ljust(32, b'\0') + struct.pack('>HHIIIIII4s4sIIH', 1, 1, 0, 0, 0, 0, 0, 0,
                                                b'appl', creator, 0, 0, len(entries))
     off = 78 + 10 * len(entries) + 2
