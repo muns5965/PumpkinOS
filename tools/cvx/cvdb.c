@@ -632,6 +632,30 @@ static int get_field(CvDb *d, CvScan *s, u32 id, u8 field, const u8 **out) {
   return *out ? OK : EMPTY_FIELD;
 }
 
+/* a new name for a category; its records stay where they are */
+static int cat_rename(CvDb *d, u16 table, u8 id, const char *name) {
+  u16 index, size, i, cats;
+  const u8 *t = find_table(d, table, &index), *c, *e;
+  u8 want[NAME], *b;
+  int err;
+  if (!t) return BAD_TABLE;
+  c = find_cat(t, id);
+  if (!c) return BAD_CAT;
+  if (!name) return BAD_CAT_NAME;
+  copy_name(want, name);
+  cats = w16(t + 10);
+  size = table_size(w16(t + 8), cats);
+  e = cats_of(t);
+  for (i = 0; i < cats; i++, e += INFO)
+    if (e != c && same((const char *)e + 1, (const char *)want, NAME - 1)) return CAT_EXISTS;
+  b = table_copy(t, size, 0);
+  if (!b) return NO_MEMORY;
+  MemMove(b + (c - t) + 1, want, NAME - 1);
+  err = put_record(d, index, b, size);
+  MemPtrFree(b);
+  return err;
+}
+
 static int cat_change(CvDb *d, u16 table, u8 id, const char *name) { /* name 0: remove */
   u16 index, size, i, n = DmNumRecords(d->db), fields, cats;
   const u8 *t = find_table(d, table, &index), *c;
@@ -733,6 +757,8 @@ static int call(CvDb *d, u16 sel, u32 *a) {
     case 0x0617: /* DBMCreateCategory(table, category, name) */
       if (!a[2]) return BAD_CAT_NAME;
       return cat_change(d, (u16)a[0], (u8)a[1], (const char *)a[2]);
+    case 0x061c: /* DBMSetCategoryName(table, category, name) */
+      return cat_rename(d, (u16)a[0], (u8)a[1], (const char *)a[2]);
     case 0x0618: /* DBMDropCategory(table, category) */
     case 0x0533: /* DBMCompDropCategory(table, category) */
       return cat_change(d, (u16)a[0], (u8)a[1], 0);
@@ -986,7 +1012,7 @@ int cvdb_call(CvDb *d, u16 sel, u32 *a, u32 *result) {
   return 1;
 }
 
-void cvdb_close(CvDb *d) {
+__attribute__((section(".text.near"))) void cvdb_close(CvDb *d) {
   u16 i;
   for (i = 0; i < CVDB_SCANS; i++)
     if (d->scan[i].used) close_scan(&d->scan[i]);

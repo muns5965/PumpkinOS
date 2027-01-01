@@ -367,6 +367,7 @@ static void draw(Ctx *c, u16 i) {
   Comp *p = &c->comp[i];
   u8 *o = c->obj[i];
   s16 y;
+  int named;
   if (!o || !o[8] || p->type == 0) return;
   y = p->top + (p->bottom - p->top + 1 - 11) / 2;
   erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
@@ -374,8 +375,13 @@ static void draw(Ctx *c, u16 i) {
     if (i + 1 == c->selected) invert_inside(p);
     return;
   }
-  if (p->type == LABELC) {
-    text(p->label, p->left, p->right, p->top + 1, 0);
+  if (p->type == LABELC) {      /* at 20: left, centred or right */
+    u16 align = be16(o + 20);
+    if (p->label && *p->label && align && align <= 2 &&
+        FntCharsWidth(p->label, StrLen(p->label)) <= p->right - p->left + 1)
+      aligned(p->label, p->left, p->top + 1, p->right, align);
+    else
+      text(p->label, p->left, p->right, p->top + 1, 0);
     return;
   }
   if (p->type == TABLEC) {
@@ -442,9 +448,12 @@ static void draw(Ctx *c, u16 i) {
   }
   if (is_cell(p)) frame(p->left, p->top, p->right, p->bottom);
   else if (p->border) border(p->border, p->left, p->top, p->right, p->bottom);
-  text(p->label, p->left + 1, p->right, y, 1);
+  /* a trigger as narrow as its triangle keeps no room for a name */
+  named = p->label && *p->label &&
+          !(p->type == POPUPTRIGGERC && FntCharsWidth(p->label, StrLen(p->label)) > p->right - p->left);
+  if (named || p->type != POPUPTRIGGERC) text(p->label, p->left + 1, p->right, y, 1);
   if (p->type == POPUPTRIGGERC) { /* a small triangle under a bar */
-    s16 k, x = p->label && *p->label ? p->right - 5 : (p->left + p->right) / 2;
+    s16 k, x = named ? p->right - 5 : (p->left + p->right) / 2;
     s16 my = (p->top + p->bottom) / 2 - 2;
     WinDrawLine(x - 3, my, x + 3, my);
     for (k = 0; k < 3; k++) WinDrawLine(x - 2 + k, my + 2 + k, x + 2 - k, my + 2 + k);
@@ -847,6 +856,169 @@ static int select_date(Ctx *c, const char *title, u16 year, u16 month, u16 day, 
   }
   restore_screen(c, under);
   return chosen;
+}
+
+/* One line of text typed into a box; 1 when it was accepted and is not empty.
+ * The buffer holds max bytes and the end. */
+static int ask_name(Ctx *c, const char *caption, char *out, u16 max) {
+  void *under = save_screen();
+  u16 rejected = 0;
+  int done = 0;
+  PalmEvent e;
+  for (;;) {
+    erase(12, 40, 137, 72);
+    frame(12, 40, 148, 111);
+    text(caption, 16, 145, 43, 1);
+    WinDrawLine(12, 56, 148, 56);
+    text(out, 18, 142, 66, 0);
+    WinDrawLine(18, 79, 142, 79);
+    frame(32, 90, 68, 103);
+    text("확인", 33, 68, 91, 1);
+    frame(92, 90, 128, 103);
+    text("취소", 93, 128, 91, 1);
+    for (;;) {
+      u16 len = StrLen(out), chr, at, last, n;
+      EvtGetEvent(&e, -1);
+      if (e.type == appStopEvent) { c->stopped = 1; goto out; }
+      if (e.type == penUpEvent && e.y >= 90 && e.y <= 103) {
+        if (e.x >= 32 && e.x <= 68 && len) { done = 1; goto out; }
+        if (e.x >= 92 && e.x <= 128) goto out;
+        continue;
+      }
+      if (e.type == keyDownEvent && !(*(u16 *)(e.data + 4) & commandKeyMask)) {
+        chr = *(u16 *)e.data;
+        if (chr == 10) { if (len) { done = 1; goto out; } continue; }
+        if (chr == 8) {
+          if (rejected) rejected--;
+          else if (len) {
+            for (at = 0, last = 0; at < len; at += (u8)out[at] >= 0x81 && at + 1 < len ? 2 : 1) last = at;
+            out[last] = 0;
+          }
+          break;
+        }
+        if (chr < 32) continue;
+        n = chr > 255 ? 2 : 1;
+        if (len + n > max) { rejected++; continue; }
+        if (n == 2) out[len] = (char)(chr >> 8);
+        out[len + n - 1] = (char)chr;
+        out[len + n] = 0;
+        break;
+      }
+      if (e.type != penDownEvent) SysHandleEvent(&e);
+    }
+  }
+out:
+  restore_screen(c, under);
+  return done;
+}
+
+#define GROUP_BYTES 26          /* id, name, number of records */
+#define GROUP_NAME 20
+#define GROUP_MAX 30
+#define GROUP_ROWS 6
+
+static int same_text(const char *a, const char *b) {
+  while (*a && *a == *b) { a++; b++; }
+  return *a == *b;
+}
+
+/* The window of the CellVic for the names of groups (OpenEditGroupName). The
+ * list has the group of the unfiled first, then the user's; the number is that
+ * of the user's groups. Both are brought up to date. */
+static int edit_groups(Ctx *c, u16 table, u32 *count, char **list, const char *title) {
+  u8 *cats = (u8 *)MemPtrNew(32 * GROUP_BYTES), *row[32];
+  void *under;
+  u32 n = 0, a[4], result;
+  u16 rows = 0, sel = 0, top = 0, i, id;
+  char name[GROUP_NAME + 1];
+  s16 x, y;
+  if (!cats || !list) { if (cats) MemPtrFree(cats); return 0; }
+  under = save_screen();
+  for (;;) {
+    a[0] = table; a[1] = (u32)cats; a[2] = (u32)&n;
+    if (!cvdb_call(&c->cvdb, 0x064c, a, &result) || result) break;
+    for (i = 0, rows = 0; i < (u16)n && i < 32; i++) {
+      u8 *g = cats + i * GROUP_BYTES;
+      if (!same_text((const char *)g + 1, list[0])) row[rows++] = g;
+    }
+    if (rows && sel >= rows) sel = rows - 1;
+    if (sel < top) top = sel;
+    if (sel >= top + GROUP_ROWS) top = sel - GROUP_ROWS + 1;
+    erase(8, 12, 145, 137);
+    frame(8, 12, 152, 148);
+    text(title && *title ? title : "그룹명 편집", 10, 150, 15, 1);
+    WinDrawLine(8, 28, 152, 28);
+    for (i = 0; i < GROUP_ROWS && top + i < rows; i++) {
+      s16 t = (s16)(32 + i * 15);
+      text((const char *)row[top + i] + 1, 16, 130, t, 0);
+      if (top + i == sel) {
+        Rect r = { 12, t, 122, 13 };
+        WinInvertRectangle(&r, 0);
+      }
+    }
+    if (top) text("▲", 138, 150, 32, 1);
+    if (top + GROUP_ROWS < rows) text("▼", 138, 150, 107, 1);
+    WinDrawLine(8, 125, 152, 125);
+    for (i = 0; i < 4; i++) {
+      static const char words[4][5] = { "추가", "수정", "삭제", "확인" };
+      s16 l = (s16)(12 + i * 35);
+      frame(l, 130, l + 31, 143);
+      text(words[i], l + 1, l + 31, 131, 1);
+    }
+    if (!tap(c, &x, &y)) break;
+    if (y >= 32 && y < 122) {
+      if (x >= 136) {
+        if (y < 62 && top) { top--; if (sel >= top + GROUP_ROWS) sel = top + GROUP_ROWS - 1; }
+        else if (y > 92 && top + GROUP_ROWS < rows) { top++; if (sel < top) sel = top; }
+      } else if (top + (y - 32) / 15 < rows) {
+        sel = top + (y - 32) / 15;
+      }
+      continue;
+    }
+    if (y < 130 || y > 143 || x < 12) continue;
+    i = (x - 12) / 35;
+    if (i >= 3) break;
+    if (i && !rows) continue;
+    name[0] = 0;
+    a[0] = table;
+    a[2] = (u32)name;
+    if (i == 0) {
+      if (rows >= GROUP_MAX || !ask_name(c, "새 그룹명", name, GROUP_NAME)) continue;
+      for (id = 1; id < 250; id++) {      /* the first number not in use */
+        u16 k;
+        for (k = 0; k < (u16)n; k++)
+          if (cats[k * GROUP_BYTES] == id) break;
+        if (k == (u16)n) break;
+      }
+      a[1] = id;
+      if (cvdb_call(&c->cvdb, 0x0617, a, &result) && !result) sel = rows;
+    } else {
+      a[1] = row[sel][0];
+      if (same_text((const char *)row[sel] + 1, "비분류")) {  /* programs look it up by name */
+        message(c, "알림", "기본 그룹은 바꿀 수 없습니다.", 0);
+        continue;
+      }
+      if (i == 1) {
+        MemMove(name, row[sel] + 1, GROUP_NAME);
+        name[GROUP_NAME] = 0;
+        if (!ask_name(c, "그룹명 수정", name, GROUP_NAME)) continue;
+        cvdb_call(&c->cvdb, 0x061c, a, &result);
+      } else {
+        if (message(c, "삭제", "선택한 그룹을 삭제할까요?\n자료는 지워지지 않습니다.", 2) != 241) continue;
+        result = 0;
+        cvdb_call(&c->cvdb, 0x0618, a, &result);
+      }
+    }
+    if (result) message(c, "알림", "저장하지 못했습니다.\n같은 이름이 있는지 확인하세요.", 0);
+  }
+  for (i = 0; i < rows && i < GROUP_MAX; i++) {
+    MemMove(list[i + 1], row[i] + 1, GROUP_NAME);
+    list[i + 1][GROUP_NAME] = 0;
+  }
+  if (count) *count = i;
+  restore_screen(c, under);
+  MemPtrFree(cats);
+  return 1;
 }
 
 static int pressable(u8 t) {
@@ -1865,6 +2037,8 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return 0;
     case 0x0316: /* MsgBoxDo(kind, caption, message, buttons): */
       return message(c, (const char *)a[1], (const char *)a[2], (u16)a[3]);
+    case 0x0738: /* OpenEditGroupName(group, table, &index, &count, names, title) */
+      return edit_groups(c, (u16)a[1], (u32 *)a[3], (char **)a[4], (const char *)a[5]);
     case 0x0676: /* OpenSelectDate(title, year, month, day, &date) */
       return select_date(c, (const char *)a[0], (u16)a[1], (u16)a[2], (u16)a[3], (u32 *)a[4]);
     case 0x0368: /* PopupDo */
