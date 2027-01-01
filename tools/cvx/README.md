@@ -35,8 +35,8 @@ Twenty-one applications, desktop build of PumpkinOS only (not tried on a phone).
 | pharaoh | yes | board, walls and buttons; level and move count missing | untried | SoundOff, AlarmSoundOn |
 | godori | yes | panics | - | writes the screen address register |
 | bluemarble | no | - | - | program over 64 KB |
-| reading log | yes | counts, buttons, list with its rows | add, edit (tap the row) and delete (menu) of a Korean title, kept after a restart | canvas pictures garbled |
-| cash book | yes | buttons and total | add, edit (tap the amount) and delete (menu), kept after a restart | pictures garbled, no arrow on list buttons; note pop-up of a row not shown |
+| reading log | yes | counts, buttons, list with its rows | add, edit (tap the row) and delete (menu) of a Korean title, kept after a restart | dates show as 2026/12/31, not 년 월 일 |
+| cash book | yes | buttons and total | add, edit (tap the amount) and delete (menu), kept after a restart | note pop-up of a row not shown |
 | ARam (alarm) | yes | settings screen | untried | arrows, default message and toggle marks missing; no alarm |
 | ACON | yes | black screen | - | cause not looked into |
 | subway, puzzle bobble, bible, picture viewer, UTF-8 font library | no | - | - | program over 64 KB; the viewer also looks for the library |
@@ -52,6 +52,9 @@ opens the application's menu (resource type 51); an item arrives as
 MENUSELECTEVENT. Message boxes have OK, OK/cancel or yes/no buttons. Not
 there: list components, fields of several lines, pop-up lists. A light grey
 rectangle over text (the highlight of a row) is shown as a frame.
+
+Borders follow the BorderStyle of a component (dotted, rounded), fields have a
+dotted line under each line and dialog titles are white on black.
 
 ## Screen switching and time
 
@@ -94,7 +97,8 @@ several component types. The thick lines between the 3x3 sudoku boxes are
 drawn by the runtime, not by the application's form.
 
 Pictures of buttons and canvases (resource type 55: width and height at 8 and
-10, one bit a pixel from byte 24, rows not padded) are drawn with the form. As a
+10, one bit a pixel from byte 24, rows not padded; those marked "CellVic99b" at
+24 have 4 bits a pixel from byte 38, shown black from grey 8 on) are drawn with the form. As a
 CellVic keeps a program in memory, `AppMain` is first called with REQ_INITDB and
 then with NORMAL_START; without that the puzzle had no first level.
 

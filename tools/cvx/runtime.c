@@ -200,6 +200,16 @@ static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int i
 
 /* A picture resource: width and height at 8 and 10, from byte 24 on one bit a
  * pixel, rows following each other as in PutRec. It is centred on the component. */
+static u32 mul(u16 a, u16 b);
+
+static int grey_picture(const u8 *f) {
+  const char *m = "CellVic99b";
+  u16 i;
+  for (i = 0; i < 10; i++)
+    if (f[24 + i] != (u8)m[i]) return 0;
+  return 1;
+}
+
 static int put_picture(const Comp *p, u16 id) {
   void *handle = id ? DmGet1Resource(0x43565862UL /* CVXb */, id) : 0;
   const u8 *f;
@@ -208,6 +218,23 @@ static int put_picture(const Comp *p, u16 id) {
   f = MemHandleLock(handle);
   w = be16(f + 8);
   h = be16(f + 10);
+  /* 16 greys: "CellVic99b" at 24, then 4 bits a pixel from byte 38, rows not
+   * padded; 15 is black */
+  if (w && w <= 160 && h && h <= 160 && MemPtrSize((void *)f) >= 38 &&
+      grey_picture(f) &&
+      mul(w, h) <= (u32)(MemPtrSize((void *)f) - 38) << 1) {
+    s16 x0 = p->left + (s16)(p->right - p->left + 1 - w) / 2;
+    s16 y0 = p->top + (s16)(p->bottom - p->top + 1 - h) / 2;
+    u16 x, y, n = 0;
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++, n++) {
+        u8 v = f[38 + (n >> 1)];
+        if (((n & 1) ? v & 15 : v >> 4) >= 8) WinDrawLine(x0 + x, y0 + y, x0 + x, y0 + y);
+      }
+    }
+    MemHandleUnlock(handle);
+    return 1;
+  }
   if (!w || w > 160 || !h || h > 160 ||
       (u32)w * h > (u32)(MemPtrSize((void *)f) - 24) << 3) {
     MemHandleUnlock(handle);
@@ -217,6 +244,39 @@ static int put_picture(const Comp *p, u16 id) {
           p->top + (s16)(p->bottom - p->top + 1 - h) / 2, w, h, w, 0);
   MemHandleUnlock(handle);
   return 1;
+}
+
+static void dot_row(s16 l, s16 r, s16 y) {
+  s16 x;
+  for (x = l; x <= r; x += 2) WinDrawLine(x, y, x, y);
+}
+
+/* BorderStyle of a component: 1 dotted, 2 rounded, 3 both */
+static void border(u8 style, s16 l, s16 t, s16 r, s16 b) {
+  s16 in = style >= 2 ? 2 : 0;
+  if (style == 1 || style == 3) {
+    s16 y;
+    dot_row(l + in, r - in, t);
+    dot_row(l + in, r - in, b);
+    for (y = t + in; y <= b - in; y += 2) {
+      WinDrawLine(l, y, l, y);
+      WinDrawLine(r, y, r, y);
+    }
+  } else if (style == 2) {
+    WinDrawLine(l + 2, t, r - 2, t);
+    WinDrawLine(l + 2, b, r - 2, b);
+    WinDrawLine(l, t + 2, l, b - 2);
+    WinDrawLine(r, t + 2, r, b - 2);
+  } else {
+    frame(l, t, r, b);
+    return;
+  }
+  if (in) {             /* the corners */
+    WinDrawLine(l + 1, t + 1, l + 1, t + 1);
+    WinDrawLine(r - 1, t + 1, r - 1, t + 1);
+    WinDrawLine(l + 1, b - 1, l + 1, b - 1);
+    WinDrawLine(r - 1, b - 1, r - 1, b - 1);
+  }
 }
 
 /* text in a region: 0 left, 1 centre, 2 right; what does not fit is cut off */
@@ -313,7 +373,13 @@ static void draw(Ctx *c, u16 i) {
   }
   if (p->type == FIELDEDITC) {  /* Buffer at 22 */
     const char *t = (const char *)be32(o + 22);
-    if (p->border) frame(p->left, p->top, p->right, p->bottom);
+    {                           /* a dotted line under each line of text */
+      u16 k, lines = be16(o + 16);
+      if (!lines || lines > 10) lines = 1;
+      for (k = 1; k <= lines; k++)
+        dot_row(p->left, p->right,
+                p->top + (s16)((u16)mul((u16)(p->bottom - p->top), k) / lines));
+    }
     {                           /* the end of a long text stays in sight */
       s16 room = p->right - p->left - 4, w;
       while (t && *t && (w = FntCharsWidth(t, StrLen(t))) > room) t += (u8)*t >= 0x81 && t[1] ? 2 : 1;
@@ -328,15 +394,24 @@ static void draw(Ctx *c, u16 i) {
   if (p->type == CHECKBOXC || p->type == RADIOBUTTONC) {
     s16 l = p->left, t = y + 1;
     frame(l, t, l + 8, t + 8);
-    if (o[10]) {
-      WinDrawLine(l + 2, t + 2, l + 6, t + 6);
-      WinDrawLine(l + 6, t + 2, l + 2, t + 6);
+    if (o[10]) {                /* a tick, two points thick */
+      WinDrawLine(l + 2, t + 4, l + 4, t + 6);
+      WinDrawLine(l + 4, t + 6, l + 7, t + 1);
+      WinDrawLine(l + 2, t + 3, l + 4, t + 5);
+      WinDrawLine(l + 4, t + 5, l + 7, t);
     }
     aligned(p->label, l + 11, y, p->right, 0);
     return;
   }
-  if (p->border || is_cell(p)) frame(p->left, p->top, p->right, p->bottom);
+  if (is_cell(p)) frame(p->left, p->top, p->right, p->bottom);
+  else if (p->border) border(p->border, p->left, p->top, p->right, p->bottom);
   text(p->label, p->left + 1, p->right, y, 1);
+  if (p->type == POPUPTRIGGERC) { /* a small triangle under a bar */
+    s16 k, x = p->label && *p->label ? p->right - 5 : (p->left + p->right) / 2;
+    s16 my = (p->top + p->bottom) / 2 - 2;
+    WinDrawLine(x - 3, my, x + 3, my);
+    for (k = 0; k < 3; k++) WinDrawLine(x - 2 + k, my + 2 + k, x + 2 - k, my + 2 + k);
+  }
   if (i + 1 == c->selected || (p->type == PUSHBUTTONC && o[10])) invert_inside(p);
 }
 
@@ -361,9 +436,10 @@ static void draw_all(Ctx *c) {
     const char *title = (const char *)be32(m + 16);
     erase(m[4], m[5], m[6] - m[4] + 1, m[7] - m[5] + 1);
     frame(m[4], m[5], m[6], m[7]);
-    if (title) {
+    if (title) {                /* white on black */
+      Rect bar = { m[4], m[5], m[6] - m[4] + 1, 15 };
       aligned(title, m[4] + 3, m[5] + 2, m[6] - 3, 1);
-      WinDrawLine(m[4], m[5] + 14, m[6], m[5] + 14);
+      WinInvertRectangle(&bar, 0);
     }
   } else {
     erase(0, 0, 160, 160);
