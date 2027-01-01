@@ -951,6 +951,7 @@ static void pop_level(Ctx *c) {
       if (c->comp[i].type != CANVASC) draw(c, i);
     draw_late(c);
     box_lines(c);
+    color_areas(c);             /* the buttons were drawn again in black */
   } else {
     draw_all(c);
   }
