@@ -150,6 +150,7 @@ typedef struct {
   u8 *obj[MAXCOMP];
   char *copy[MAXCOMP];          /* ours, of a label given from the stack */
   Late late;
+  u16 said[MAXCOMP];            /* what the labels said, see pop_level */
 } Level;
 
 typedef struct {
@@ -904,6 +905,12 @@ static void load_form(Ctx *c) {
 }
 
 /* a dialog goes over what is shown; FormFree brings that back */
+static u16 checksum(const u8 *p, u16 n);
+
+static u16 said(const Comp *p) {
+  return p->label ? checksum((const u8 *)p->label, StrLen(p->label)) : 0;
+}
+
 static void push_level(Ctx *c) {
   Level *l = MemPtrNew(sizeof(Level));
   if (!l) return;
@@ -915,6 +922,10 @@ static void push_level(Ctx *c) {
   MemMove(l->obj, c->obj, sizeof(l->obj));
   MemMove(l->copy, c->copy, sizeof(l->copy));
   l->under = save_screen();
+  {
+    u16 i;
+    for (i = 0; i < c->count; i++) l->said[i] = said(&c->comp[i]);
+  }
   MemMove(&l->late, &c->late, sizeof(Late));
   c->level[c->depth++] = l;
   c->mem = 0;
@@ -946,9 +957,13 @@ static void pop_level(Ctx *c) {
   if (l->under) {               /* the components may have new contents */
     u16 i;
     WinRestoreBits(l->under, 0, 0);
-    /* a canvas would wipe what the application drew on it, which is back */
+    /* a canvas would wipe what the application drew on it, which is back, and
+     * so would a label or a push button with the grey of a heading on it */
     for (i = 0; i < c->count; i++)
-      if (c->comp[i].type != CANVASC) draw(c, i);
+      if (c->comp[i].type != CANVASC &&
+          ((c->comp[i].type != LABELC && c->comp[i].type != PUSHBUTTONC) ||
+           said(&c->comp[i]) != l->said[i]))
+        draw(c, i);
     draw_late(c);
     box_lines(c);
     color_areas(c);             /* the buttons were drawn again in black */
@@ -1766,10 +1781,11 @@ static u16 days_in_month(u16 y, u16 m) {
 }
 
 static u16 day_in_week(u16 y, u16 m, u16 d) { /* 0 is Sunday */
-  static const u16 add[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+  /* a string stays in reach of this function, a table of its own does not */
+  const char *add = "032503514624";
   if (m < 1 || m > 12) return 0;
   if (m < 3) y--;
-  return (u16)(y + y / 4 - y / 100 + y / 400 + add[m - 1] + d) % 7;
+  return (u16)(y + y / 4 - y / 100 + y / 400 + (add[m - 1] - '0') + d) % 7;
 }
 
 /* returns 0 when the date is in the table */
