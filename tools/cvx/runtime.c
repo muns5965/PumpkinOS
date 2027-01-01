@@ -64,6 +64,7 @@ typedef struct { s16 type; u8 penDown, tapCount; s16 x, y; u8 data[16]; } PalmEv
 #define COMPONENTSELECTEVENT 16
 #define POPUPCLOSEEVENT 29
 #define APPSTOPEVENT 42
+#define TIMEOUTEVENT 34
 typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 
 #define BUTTONC 1
@@ -74,6 +75,7 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define MAXCOMP 112
 #define QUEUE 8
 #define LINE 12
+#define TIMERS 8
 #define MISSING 64              /* different calls remembered in one run */
 #define MEMO 384                /* size of the diagnostics memo */
 
@@ -98,6 +100,7 @@ typedef struct {
   const char *const *items;
   u16 nitems, preset;
   Comp comp[MAXCOMP];
+  struct { u32 due, period; u8 active, periodic; } timer[TIMERS];
   u32 app_id;
   const char *name;
   u16 nmissing, missing[MISSING];
@@ -207,6 +210,53 @@ static void load_form(Ctx *c) {
   c->loaded = 1;
 }
 
+/* Palm has 100 ticks a second. Without libgcc the division is done by hand. */
+static u32 ms_to_ticks(u32 ms) {
+  u32 q = 0, r = 0;
+  s16 i;
+  for (i = 31; i >= 0; i--) {
+    r = (r << 1) | ((ms >> i) & 1);
+    if (r >= 10) { r -= 10; q |= 1UL << i; }
+  }
+  return q ? q : 1;
+}
+
+/* Ids are 1..TIMERS; returns a CellVic STATUS, 0 when it worked. */
+static u16 timer_start(Ctx *c, u32 *id, u32 ms, int periodic) {
+  u16 i;
+  if (!id) return 1;
+  for (i = 0; i < TIMERS; i++) {
+    if (c->timer[i].active) continue;
+    c->timer[i].period = ms_to_ticks(ms);
+    c->timer[i].due = TimGetTicks() + c->timer[i].period;
+    c->timer[i].periodic = periodic != 0;
+    c->timer[i].active = 1;
+    *id = i + 1;
+    return 0;
+  }
+  return 1;
+}
+
+/* Returns the id of a timer which has run out, or 0 and in *wait the ticks
+ * until the next one does (-1 when none is running). */
+static u16 timer_due(Ctx *c, s32 *wait) {
+  u32 now = TimGetTicks();
+  u16 i;
+  *wait = -1;
+  for (i = 0; i < TIMERS; i++) {
+    s32 left;
+    if (!c->timer[i].active) continue;
+    left = (s32)(c->timer[i].due - now);
+    if (left <= 0) {
+      if (c->timer[i].periodic) c->timer[i].due = now + c->timer[i].period;
+      else c->timer[i].active = 0;
+      return i + 1;
+    }
+    if (*wait < 0 || left < *wait) *wait = left;
+  }
+  return 0;
+}
+
 /* Waits for the pen; returns 0 when the application has to stop. */
 static int tap(Ctx *c, s16 *x, s16 *y) {
   PalmEvent e;
@@ -299,7 +349,16 @@ static int event_get(Ctx *c, CvEvent *out) {
       c->head = (c->head + 1) % QUEUE;
       return 1;
     }
-    EvtGetEvent(&e, -1);
+    {
+      s32 wait;
+      u16 id = timer_due(c, &wait);
+      if (id) {                 /* the id is a 32 bit number at offset 6 */
+        out->type = TIMEOUTEVENT;
+        *(u16 *)out->rest = id;
+        return 1;
+      }
+      EvtGetEvent(&e, wait);
+    }
     if (e.type == appStopEvent) {
       c->stopped = 1;
     } else if (e.type == penDownEvent && (down = hit(c, e.x, e.y)) != 0) {
@@ -353,6 +412,33 @@ static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, int invert) {
     for (i = 0; i < w; i++, bit++) {
       int on = (src[bit >> 3] >> (7 - (u16)(bit & 7))) & 1;
       if (on != invert) row[i >> 3] |= (u8)(0x80 >> (i & 7));
+    }
+  }
+  WinDrawBitmap(b, x, y);
+  MemPtrFree(b);
+}
+
+/* A picture with 16 greys, two pixels a byte, as a 4 bit Palm bitmap. */
+static void put_image(const u8 *src, s16 x, s16 y, u16 w, u16 h) {
+  u16 row_bytes, size, i, j;
+  u32 n = 0;
+  u8 *b, *row;
+  if (!src || !w || !h || w > 160 || h > 160) return;
+  row_bytes = (u16)((w + 3) / 4 * 2);
+  size = (u16)(16 + row_bytes * h); /* 12816 at most */
+  b = MemPtrNew(size);
+  if (!b) return;
+  MemSet(b, size, 0);
+  ((u16 *)b)[0] = w;
+  ((u16 *)b)[1] = h;
+  ((u16 *)b)[2] = row_bytes;
+  b[8] = 4;                     /* bits per pixel */
+  b[9] = 2;                     /* bitmap version */
+  row = b + 16;
+  for (j = 0; j < h; j++, row += row_bytes) {
+    for (i = 0; i < w; i++, n++) {
+      u8 v = (n & 1) ? src[n >> 1] & 15 : src[n >> 1] >> 4;
+      row[i >> 1] |= (i & 1) ? v : (u8)(v << 4);
     }
   }
   WinDrawBitmap(b, x, y);
@@ -660,6 +746,18 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return status(c, (const Status *)a[0], 0);
     case 0x077d: /* InitASIBlock */
       if (a[0]) MemSet((void *)a[0], sizeof(Status), 0);
+      return 0;
+    case 0x0448: /* not in the SDK headers: (picture, x, y, width, height, ...) */
+      put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
+      return 0;
+    case 0x0547: /* GetOSVersion; that of the firmware looked at */
+      return (u32)"ver 1.1";
+    case 0x0743: /* TimeoutPeriodic(id, milliseconds) */
+      return timer_start(c, (u32 *)a[0], a[1], 1);
+    case 0x0744: /* TimeoutId(id, milliseconds, periodic) */
+      return timer_start(c, (u32 *)a[0], a[1], (u16)a[2]);
+    case 0x0745: /* KillTimerId(id) */
+      if (a[0] >= 1 && a[0] <= TIMERS) c->timer[(u16)a[0] - 1].active = 0;
       return 0;
     default:     /* not done yet: noted in a memo */
       missing(c, sel);

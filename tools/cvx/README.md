@@ -25,11 +25,11 @@ Tried with nine applications on the desktop build of PumpkinOS (not on a phone):
 | sudoku | screen, cell and button input, puzzle lists, message boxes | none in this run |
 | vexed | first level shows, one block move works; bottom buttons clipped | FMSetFont |
 | omok | board shows, tapping places stones | CheckBoxSelectOn, SetPatternFill |
-| clock | screen shows; date and time are not read | database, date and timer calls |
-| pharaoh | only the bottom buttons show | TimeoutId |
-| alba | panics reading address 0 | GetOSVersion |
-| freecell | panics reading address 0 | GetOSVersion |
-| sachunsung | blank screen | 0x0448 |
+| clock | screen shows; date and time are not read | database and date calls |
+| pharaoh | only the bottom buttons show | SoundOff |
+| alba | title screen; after a tap the game screen is garbled | |
+| freecell | title screen; the "new game" button does nothing yet | FMSetFont |
+| sachunsung | title picture in greys; a tap shows the tiles | none seen |
 | godori | panics reading 0xFFFFFA00 (screen address register) | GetSystemToolStatus, SystemToolDisable |
 
 A tenth, bluemarble, is too large to convert (the program is over 64 KB).
