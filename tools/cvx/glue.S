@@ -36,6 +36,7 @@
         trapfn WinSetForeColor, 0xA398, 1
         trapfn WinRGBToIndex, 0xA39E, 2
         trapfn FntCharsWidth, 0xA16B, 3
+        trapfn FntCharHeight, 0xA167, 0
         trapfn FntWordWrap, 0xA2D9, 3
         trapfn StrLen, 0xA0C7, 2
         trapfn FrmNewForm, 0xA32B, 11

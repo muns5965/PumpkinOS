@@ -22,6 +22,7 @@ void *DmGet1Resource(u32 type, u16 id);
 u8 SysHandleEvent(void *event);
 void EvtGetEvent(void *event, s32 timeout);
 void WinDrawChars(const char *s, s16 len, s16 x, s16 y);
+s16 FntCharHeight(void);
 #include "cvdb.h"
 
 typedef struct { s16 x, y, w, h; } Rect;
@@ -219,12 +220,46 @@ static void erase(s16 l, s16 t, s16 w, s16 h) {
   WinEraseRectangle(&r, 0);
 }
 
+/* → ☜ ☞ are in CP949 but not in our fonts: their places are drawn here, as
+ * wide as the text is measured, so wrapping and centring stay as they are */
+static void symbol(u16 code, s16 x, s16 y, u16 w, s16 h) {
+  static const u8 arrow[7] = { 0x10, 0x08, 0x04, 0xfe, 0x04, 0x08, 0x10 };
+  static const u8 hand[7] = { 0x60, 0x9f, 0x81, 0x8e, 0x88, 0x8c, 0xf8 };
+  u16 i, k, columns = w > 8 ? 8 : w;
+  s16 top = y + (h > 7 ? (h - 7) / 2 : 0), left = x + (w - columns) / 2;
+  erase(x, y, w, h);
+  for (i = 0; i < 7; i++) {
+    u16 bits = code == 0xa1e6 ? arrow[i] : hand[i];
+    for (k = 0; k < columns; k++) {
+      u16 from = code == 0xa2d0 ? columns - 1 - k : k;  /* the other way round */
+      if (bits & (0x80 >> from)) WinDrawLine(left + k, top + i, left + k, top + i);
+    }
+  }
+}
+
+/* WinDrawChars for all the text of a program */
+static void chars(const char *s, s16 len, s16 x, s16 y) {
+  s16 i;
+  if (!s || len <= 0) return;
+  WinDrawChars(s, len, x, y);
+  for (i = 0; i + 1 < len; i++) {
+    u8 first = (u8)s[i];
+    if (first < 0x81) continue;
+    {
+      u16 code = (u16)first << 8 | (u8)s[i + 1];
+      if (code == 0xa1e6 || code == 0xa2d0 || code == 0xa2d1)
+        symbol(code, x + (i ? FntCharsWidth(s, i) : 0), y, FntCharsWidth(s + i, 2), FntCharHeight());
+    }
+    i++;
+  }
+}
+
 static void text(const char *s, s16 left, s16 right, s16 y, int centre) {
   s16 len, w;
   if (!s || !*s) return;
   len = StrLen(s);
   w = FntCharsWidth(s, len);
-  WinDrawChars(s, len, centre && w < right - left ? left + (right - left - w) / 2 : left, y);
+  chars(s, len, centre && w < right - left ? left + (right - left - w) / 2 : left, y);
 }
 
 static void invert_inside(const Comp *p) {
@@ -355,7 +390,7 @@ static void aligned(const char *t, s16 l, s16 top, s16 r, u16 align) {
   if (len <= 0) return;
   if (align == 1) l += (r - l + 1 - w) / 2;
   else if (align == 2) l = r + 1 - w;
-  WinDrawChars(t, len, l, top);
+  chars(t, len, l, top);
 }
 
 static s16 width_of(const u8 *o, u16 col) { return o[26 + col]; }
@@ -493,7 +528,7 @@ static void draw(Ctx *c, u16 i) {
         len = n;
         while (len && t[len - 1] == '\n') len--;
         ly = p->top + (s16)((u16)mul((u16)(p->bottom - p->top), k + 1) / lines) - 11;
-        WinDrawChars(t, len, p->left + 2, ly);
+        chars(t, len, p->left + 2, ly);
         w = FntCharsWidth(t, len);
         t += n;
       }
@@ -855,7 +890,7 @@ static void note_box(const u8 *r, const char *msg, int fit) {
   for (row = top + 3; lines; lines--, row += LINE) {
     u16 n = FntWordWrap(msg, width), len = n;
     while (len && (msg[len - 1] == '\n' || msg[len - 1] == ' ')) len--;
-    WinDrawChars(msg, len, left + 4, row);
+    chars(msg, len, left + 4, row);
     msg += n;
   }
 }
@@ -884,7 +919,7 @@ static u16 message(Ctx *c, const char *caption, const char *msg, u16 flags) {
   for (k = 0; k < lines; k++) {
     u16 n = FntWordWrap(msg, 132), len = n;
     while (len && (msg[len - 1] == '\n' || msg[len - 1] == ' ')) len--;
-    WinDrawChars(msg, len, 14, row);
+    chars(msg, len, 14, row);
     msg += n;
     row += LINE;
   }
@@ -2487,7 +2522,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return format((char *)a[0], a[1], (const char *)a[2], a + 3);
     case 0x063c: /* FMDrawString(x, y, text) */
       if (a[2]) {
-        WinDrawChars((const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
+        chars((const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
         color_text(c, (s16)a[0], (s16)a[1]);
       }
       return 0;
