@@ -2,14 +2,14 @@
 # ./build.sh [CellVic.prc]: the CellVic module (needs m68k-linux-gnu-gcc).
 # A release of the module has a higher number than the one before.
 set -e
-VERSION=${CELLVIC_VERSION:-1}
+VERSION=${CELLVIC_VERSION:-2}
 DIR=$(cd "$(dirname "$0")" && pwd)
 CVX=$DIR/..
 OUT=${1:-CellVic.prc}
 W=$(mktemp -d)
 "$CVX/build.sh" --runtime "$W/runtime.bin"
 CC="m68k-linux-gnu-gcc -m68000 -mshort -mpcrel -Os -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-jump-tables -fno-tree-loop-distribute-patterns -fno-tree-slsr -fomit-frame-pointer -fno-ivopts -fno-store-merging -ffunction-sections -fexec-charset=CP949 -Wall"
-$CC -DMODULE_VERSION=$VERSION -c -o "$W/module.o" "$DIR/module.c"
+$CC -DMODULE_VERSION=$VERSION ${CELLVIC_CFLAGS:-} -c -o "$W/module.o" "$DIR/module.c"
 m68k-linux-gnu-as -m68000 -o "$W/traps.o" "$DIR/traps.S"
 printf 'SECTIONS {\n  .text 0 : { *(.text.start) *(.text*) *(.rodata*) }\n  .data : { *(.data*) *(.bss*) *(COMMON) }\n  ASSERT(SIZEOF(.data) == 0, "globals are not possible here")\n  /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame) }\n}\n' > "$W/m.ld"
 m68k-linux-gnu-ld -T "$W/m.ld" --emit-relocs -e start -o "$W/module.elf" "$W/module.o" "$W/traps.o"

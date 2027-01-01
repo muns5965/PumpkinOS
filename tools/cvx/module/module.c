@@ -3,8 +3,12 @@
  * module is all it takes to bring a newer runtime: the applications are made
  * again from the files, which are kept.
  *
- * PumpkinOS (deploy.c) stores each .cvx and .cvd as a database of creator
- * 'CvMd', type 'CVXa' or 'CVDa': record 0 is ours (State), the rest is the file.
+ * PumpkinOS (deploy.c) stores each .cvx and .cvd it receives as a database of
+ * creator 'CvMd', type 'CVXn' or 'CVDn' (new), name "....new": record 0 is ours
+ * (State), the rest is the file. A new file becomes the kept one ('CVXa',
+ * 'CVDa') only once the application is made from it; an application is made
+ * under a temporary name and takes the place of the old one only when it is
+ * complete. So a failure leaves the old application and the old file.
  *
  * Built -mshort, without globals. A pointer plus a 32 bit offset would be done
  * in 16 bits: at() is used for that. Same conversion as cvx2prc.py. */
@@ -21,6 +25,16 @@ typedef long s32;
 #define CREATOR 0x43764d64UL    /* CvMd */
 #define SOURCE 0x43565861UL     /* CVXa */
 #define TABLES 0x43564461UL     /* CVDa */
+#define SOURCE_NEW 0x4356586eUL /* CVXn */
+#define TABLES_NEW 0x4356446eUL /* CVDn */
+#define TEMPORARY 0x4356746dUL  /* CVtm */
+#define APPL 0x6170706cUL       /* appl */
+#define RESULT "CellVic Result" /* read and deleted by the Launcher */
+#define MESSAGE 3000         /* room for a line for each file; shortened at the end */
+/* State.flags */
+#define COMPLETE 1              /* the whole file is there */
+#define SWAPPING 2              /* the application is being replaced */
+#define REMOVED 4               /* the user deleted the application */
 #define CHUNK 0x8000UL
 #define SOURCES 48
 #define TRUE_BYTE 0x0100        /* a Boolean argument, in its half of a word */
@@ -45,6 +59,11 @@ u16 DmNumRecords(void *db);
 void *DmQueryRecord(void *db, u16 index);
 void *DmGetRecord(void *db, u16 index);
 u16 DmReleaseRecord(void *db, u16 index, u16 dirty);
+void *DmNewRecord(void *db, u16 *at, u32 size);
+u16 DmDatabaseInfo(u16 card, u32 id, char *name, void *attr, void *version, void *cr, void *mod, void *bck,
+                   void *num, void *appinfo, void *sortinfo, void *type, void *creator);
+u16 DmSetDatabaseInfo(u16 card, u32 id, const char *name, void *attr, void *version, void *cr, void *mod, void *bck,
+                      void *num, void *appinfo, void *sortinfo, const u32 *type, void *creator);
 u16 DmGetNextDatabaseByTypeCreator(u16 first, void *state, u32 type, u32 creator, u16 latest, u16 *card, u32 *id);
 u16 SysAppStartup(s16 **info, void **prev, void **globals);
 u16 SysAppExit(s16 *info, void *prev, void *globals);
@@ -53,7 +72,9 @@ void EvtGetEvent(void *event, s32 timeout);
 void WinDrawChars(const char *s, s16 len, s16 x, s16 y);
 u16 StrLen(const char *s);
 
-typedef struct { u32 version; char title[32]; } State; /* record 0 of a source */
+/* record 0 of a file: the module version which made the application, and the
+ * one which failed to */
+typedef struct { u8 flags, failed; u16 version; char title[32]; } State;
 
 static const u8 *at(const u8 *p, u32 off) { return (const u8 *)((u32)p + off); }
 /* volatile: with -mshort, gcc (13) merges the byte loads of a 32 bit value into
@@ -140,12 +161,16 @@ static void save(u32 id, const State *state) {
 
 static int put(void *db, u32 type, u16 id, const void *data, u32 size) {
   void *h = DmNewResource(db, type, id, size), *p;
+  u16 err;
   if (!h) return 0;
   p = MemHandleLock(h);
-  if (size) DmWrite(p, 0, data, size);
+  err = size ? DmWrite(p, 0, data, size) : 0;
   MemHandleUnlock(h);
   DmReleaseResource(h);
-  return 1;
+#ifdef FAULT_PUT                /* tests: as if the storage were full */
+  if (type == 0x43565874UL) return 0;
+#endif
+  return !err;
 }
 
 /* the a.out header (OMAGIC) of the program, after a loader of varying length */
@@ -187,8 +212,122 @@ static int uses_table(const u8 *d, u32 len, const u8 *cvd) {
   return 0;
 }
 
-/* .cvx file -> the Palm application; its name goes into title */
-static int convert(const u8 *d, u32 len, char *title, const u8 *runtime, u32 runtime_size) {
+/* "Cv " and the name inside a .cvx, 31 bytes; 0 if there is none */
+static int make_title(const u8 *d, u32 len, char *title) {
+  u32 name_at;
+  u16 k;
+  if (len < 0x60) return 0;
+  name_at = be32(d + 4) - 0x70000;
+  if (name_at >= len) return 0;
+  title[0] = 'C'; title[1] = 'v'; title[2] = ' ';
+  for (k = 3; k < 31 && name_at + (k - 3) < len && *at(d, name_at + (k - 3)); k++)
+    title[k] = (char)*at(d, name_at + (k - 3));
+  for (; k < 32; k++) title[k] = 0;
+  return 1;
+}
+
+static u32 le32(const u8 *b) {
+  const volatile u8 *p = b;
+  return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24;
+}
+
+/* does all of a .cvd read? (check_cvd of cvx2prc.py) */
+static int check_cvd(const u8 *d, u32 len) {
+  u32 fields, records, off = 24, i, j, size;
+  if (len <= 24 || len > 65000) return 0;
+  fields = le32(at(d, 20));
+  if (!fields || fields > 32) return 0;
+  for (i = 0; i < fields; i++, off += 23)
+    if (off + 23 > len || *at(d, off + 22) > 3) return 0;
+  if (off + 5 > len) return 0;
+  records = le32(at(d, off + 1));
+  off += 5;
+  for (i = 0; i < records; i++) {
+    u8 n;
+    if (off >= len) return 0;
+    n = *at(d, off);
+    off++;
+    if (n > 32) return 0;
+    for (j = 0; j < n; j++) {
+      u8 kind;
+      if (off + 6 > len) return 0;
+      kind = *at(d, off + 1);
+      size = le32(at(d, off + 2));
+      if (kind > 3 || size > 16000 || (kind <= 1 && size != (u32)(2 << kind))) return 0;
+      off += 6 + size;
+    }
+  }
+  return off == len;
+}
+
+/* add "name what" to the message for the user */
+static void report(char *message, const char *name, const char *what) {
+  u16 n = StrLen(message);
+  const char *part[4];
+  u16 i, k;
+  part[0] = n ? "\n" : "";
+  part[1] = name;
+  part[2] = " ";
+  part[3] = what;
+  /* whole lines only */
+  for (i = 0, k = 1; i < 4; i++) k += StrLen(part[i]);
+  if (n + k > MESSAGE) return;
+  for (i = 0; i < 4; i++)
+    for (k = 0; part[i][k] && n + 1 < MESSAGE; k++) message[n++] = part[i][k];
+  message[n] = 0;
+}
+
+static int ends_with(const char *line, u16 n, const char *end) {
+  u16 m = StrLen(end), i;
+  if (n < m) return 0;
+  for (i = 0; i < m && line[n - m + i] == end[i]; i++) {}
+  return i == m;
+}
+
+/* A message which is too long for the screen: the applications which went well
+ * are counted, and of the other lines the first ones are shown. */
+static void shorten(char *message) {
+  char *out;
+  u16 i, k, n, lines = 1, good = 0, others = 0;
+  for (i = 0; message[i]; i++)
+    if (message[i] == '\n') lines++;
+  if (lines <= 6 || !(out = MemPtrNew(MESSAGE))) return;
+  out[0] = 0;
+  for (i = 0; message[i]; i += n + (message[i + n] ? 1 : 0)) {
+    for (n = 0; message[i + n] && message[i + n] != '\n'; n++) {}
+    if (ends_with(message + i, n, "설치했습니다.") || ends_with(message + i, n, "업데이트했습니다.")) {
+      good++;
+    } else if (++others <= 4) {
+      u16 at = StrLen(out);
+      if (at) out[at++] = '\n';
+      for (k = 0; k < n; k++) out[at++] = message[i + k];
+      out[at] = 0;
+    }
+  }
+  message[0] = 0;
+  if (good) {
+    char count[] = "00개";
+    count[0] = (char)('0' + good / 10);
+    count[1] = (char)('0' + good % 10);
+    report(message, good < 10 ? count + 1 : count, "설치·업데이트했습니다.");
+  }
+  k = StrLen(message);
+  if (k && out[0]) message[k++] = '\n';
+  for (i = 0; out[i]; i++) message[k++] = out[i];
+  message[k] = 0;
+  if (others > 4) report(message, "그 밖의", "알림이 더 있습니다.");
+  MemPtrFree(out);
+}
+
+static void delete_named(const char *name) {
+  u32 id = DmFindDatabase(0, name);
+  if (id) DmDeleteDatabase(0, id);
+}
+
+/* .cvx file -> the Palm application, which replaces the one of the same title.
+ * src and state are the file's, to note the time in which there is none.
+ * 1 made, 0 failed (the old one is still there), -1 not a file for this. */
+static int convert(const u8 *d, u32 len, char *title, const u8 *runtime, u32 runtime_size, u32 src, State *state) {
   static const u8 code0[16] = { 0, 0, 0, 4, 0, 0, 0, 4 };
   u32 start, sizes[5], meta[6], res_at, name_at, off, id, i, relocs;
   const u8 *res, *name;
@@ -201,17 +340,13 @@ static int convert(const u8 *d, u32 len, char *title, const u8 *runtime, u32 run
   u8 *colours = 0;
   u32 colours_size = 0;
 
-  if (!program(d, len, &start, sizes)) return 0;
+  if (!make_title(d, len, title) || !program(d, len, &start, sizes)) return -1;
   res_at = be32(d + 0x14);
   name_at = be32(d + 4) - 0x70000;
-  if (name_at >= len) return 0;
   name = at(d, name_at);
 
-  /* "Cv " and the name, 31 bytes; creator: "Cv" and two letters of the name,
-   * one '?' for each letter which is not ASCII */
-  title[0] = 'C'; title[1] = 'v'; title[2] = ' ';
-  for (k = 3; k < 31 && name_at + (k - 3) < len && name[k - 3]; k++) title[k] = (char)name[k - 3];
-  for (; k < 32; k++) title[k] = 0;
+  /* creator: "Cv" and two letters of the name, one '?' for each letter which is
+   * not ASCII */
   creator[0] = 'C'; creator[1] = 'v';
   for (k = 0, j = 2; j < 4; j++) {
     u8 ch = name[k];
@@ -233,12 +368,17 @@ static int convert(const u8 *d, u32 len, char *title, const u8 *runtime, u32 run
     DmReleaseResource(h);
   }
 
-  old = DmFindDatabase(0, title);
-  if (old && DmDeleteDatabase(0, old)) return 0;
-  if (DmCreateDatabase(0, title, be32((const u8 *)creator), 0x6170706cUL /* appl */, TRUE_BYTE)) return 0;
-  old = DmFindDatabase(0, title);
-  db = old ? DmOpenDatabase(0, old, 3) : 0;
-  if (!db) return 0;
+  delete_named("CellVic Temporary");
+  db = 0;
+  if (!DmCreateDatabase(0, "CellVic Temporary", be32((const u8 *)creator), TEMPORARY, TRUE_BYTE)) {
+    old = DmFindDatabase(0, "CellVic Temporary");
+    if (old) db = DmOpenDatabase(0, old, 3);
+  }
+  if (!db) {
+    delete_named("CellVic Temporary");
+    if (colours) MemPtrFree(colours);
+    return 0;
+  }
 
   meta[0] = sizes[0]; meta[1] = sizes[1]; meta[2] = sizes[2];
   meta[3] = sizes[3]; meta[4] = sizes[4]; meta[5] = be32(d);
@@ -286,73 +426,201 @@ static int convert(const u8 *d, u32 len, char *title, const u8 *runtime, u32 run
 
   DmCloseDatabase(db);
   if (colours) MemPtrFree(colours);
-  if (!ok || !forms) {
-    old = DmFindDatabase(0, title);
-    if (old) DmDeleteDatabase(0, old);
+  if (!forms) {
+    delete_named("CellVic Temporary");
+    return -1;
+  }
+  old = DmFindDatabase(0, "CellVic Temporary");
+  if (!ok || !old) {
+    delete_named("CellVic Temporary");
     return 0;
   }
+
+  /* complete: it takes the old one's place */
+  state->flags |= SWAPPING;
+  save(src, state);
+  {
+    u32 app = DmFindDatabase(0, title), type = APPL;
+    if (app && DmDeleteDatabase(0, app)) {
+      delete_named("CellVic Temporary");
+      state->flags &= (u8)~SWAPPING;
+      save(src, state);
+      return 0;
+    }
+#ifdef FAULT_KILL               /* tests: as if stopped here */
+    SysAppExit(0, 0, 0);
+#endif
+    if (DmSetDatabaseInfo(0, old, title, 0, 0, 0, 0, 0, 0, 0, 0, &type, 0)) return 0;
+  }
+  state->flags &= (u8)~SWAPPING;
   return 1;
+}
+
+/* a new file becomes the kept one, under its name without ".new" */
+static void keep(u32 id, u32 type) {
+  char name[32];
+  u16 n;
+  if (DmDatabaseInfo(0, id, name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) return;
+  n = StrLen(name);
+  if (n < 5) return;
+  name[n - 4] = 0;
+  delete_named(name);
+  DmSetDatabaseInfo(0, id, name, 0, 0, 0, 0, 0, 0, 0, 0, &type, 0);
+}
+
+/* the state of the file kept under the name of a new one */
+static int kept_state(u32 id, State *state) {
+  char name[32];
+  u16 n;
+  u32 kept;
+  if (DmDatabaseInfo(0, id, name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) return 0;
+  n = StrLen(name);
+  if (n < 5) return 0;
+  name[n - 4] = 0;
+  kept = DmFindDatabase(0, name);
+  return kept && state_of(kept, state);
+}
+
+/* one file with a program: make its application if that is due */
+static void app_file(u32 id, int new_file, u8 **cvd, u16 tables, const u8 *runtime, u32 runtime_size, char *message) {
+  State state, old;
+  u32 size;
+  u8 *file;
+  u16 j;
+  int due, result, had;
+  char title[32];
+
+  if (!state_of(id, &state)) return;
+  if (new_file && !(state.flags & COMPLETE)) {
+    DmDeleteDatabase(0, id);            /* it arrived in part only */
+    return;
+  }
+  if (!new_file) {
+    if (state.flags & REMOVED) return;
+    if (state.version && !(state.flags & SWAPPING) && !DmFindDatabase(0, state.title)) {
+      state.flags |= REMOVED;           /* the user deleted the application */
+      save(id, &state);
+      return;
+    }
+  }
+  due = (state.version != MODULE_VERSION && state.failed != MODULE_VERSION) || (state.flags & SWAPPING);
+  for (j = 0; j < tables && !due; j++)
+    if (cvd[j]) break;
+  if (!due && (new_file || j >= tables)) return;
+  file = load(id, &state, &size);
+  if (!file) {
+    if (new_file) report(message, "CellVic", "메모리가 부족합니다.");
+    return;
+  }
+  for (j = 0; j < tables && !due; j++)
+    if (cvd[j] && uses_table(file, size, cvd[j])) due = 1;
+  if (due) {
+    had = new_file && kept_state(id, &old) && old.version && DmFindDatabase(0, old.title);
+    result = convert(file, size, title, runtime, runtime_size, id, &state);
+    if (result > 0) {
+      /* the name of the program changed: the application under the old one */
+      if (had && DmFindDatabase(0, old.title) != DmFindDatabase(0, title)) delete_named(old.title);
+      state.version = MODULE_VERSION;
+      state.failed = 0;
+      copy_name(state.title, title, 32);
+      save(id, &state);
+      if (new_file) {
+        keep(id, SOURCE);
+        report(message, title, had ? "업데이트했습니다." : "설치했습니다.");
+      }
+    } else {
+      u8 told = new_file && state.failed;  /* a new file is reported once */
+      state.failed = MODULE_VERSION;
+      save(id, &state);
+      if (told) {
+        MemPtrFree(file);
+        return;
+      }
+      if (!make_title(file, size, title)) copy_name(title, "CellVic 파일", 32);
+      report(message, title, result < 0 ? "지원하지 않는 파일입니다." : "변환에 실패했습니다.");
+      if (had || (!new_file && DmFindDatabase(0, state.title))) report(message, " ", "기존 앱은 그대로입니다.");
+    }
+  }
+  MemPtrFree(file);
+}
+
+static void tell(const char *message) {
+  void *db, *h;
+  u16 where = 0;
+  u32 id, n = (u32)StrLen(message) + 1;
+  delete_named(RESULT);
+  if (n == 1 || DmCreateDatabase(0, RESULT, CREATOR, 0x43567273UL /* CVrs */, 0)) return;
+  id = DmFindDatabase(0, RESULT);
+  db = id ? DmOpenDatabase(0, id, 3) : 0;
+  if (!db) return;
+  h = DmNewRecord(db, &where, n);
+  if (h) {
+    DmWrite(MemHandleLock(h), 0, message, n);
+    MemHandleUnlock(h);
+    DmReleaseRecord(db, where, TRUE_BYTE);
+  }
+  DmCloseDatabase(db);
 }
 
 /* Brings the applications up to date with the files and with this module.
  * The runtime is read before any other database is opened. */
 static void sync(void) {
-  u32 apps[SOURCES], tables[SOURCES], runtime_size, size;
-  u16 n, t, i, j, fresh = 0;
+  u32 ids[SOURCES], tables[SOURCES], runtime_size, size;
+  u16 n, t, i, j;
   void *rh = DmGet1Resource(0x43565852UL /* CVXR */, 1000);
   const u8 *runtime;
   State state;
   u8 *file, *cvd[SOURCES];
+  char *message;
 
   if (!rh) return;
+  if (!(message = MemPtrNew(MESSAGE))) return;
   runtime_size = MemHandleSize(rh);
   runtime = MemHandleLock(rh);
-  n = sources(SOURCE, apps);
-  t = sources(TABLES, tables);
+  message[0] = 0;
+  delete_named("CellVic Temporary");    /* left from a run which was stopped */
+
+  /* new data files which read take the place of the kept ones */
+  n = sources(TABLES_NEW, ids);
+  for (i = 0; i < n; i++) {
+    file = load(ids[i], &state, &size);
+    if (!file) continue;
+    char name[21];
+    copy_name(name, (const char *)file, 21);
+    if ((state.flags & COMPLETE) && check_cvd(file, size)) {
+      keep(ids[i], TABLES);
+      report(message, name, "데이터를 받았습니다.");
+    } else {
+      report(message, name, "데이터 파일을 읽을 수 없습니다.");
+      DmDeleteDatabase(0, ids[i]);
+    }
+    MemPtrFree(file);
+  }
+
   /* tables which are new: the programs which use them are made again */
+  t = sources(TABLES, tables);
   for (j = 0; j < t; j++) {
     cvd[j] = 0;
     file = load(tables[j], &state, &size);
-    if (file && size > 24 && state.version != MODULE_VERSION) {
-      cvd[j] = file;
-      fresh++;
-    } else if (file) {
-      MemPtrFree(file);
-    }
+    if (file && size > 24 && state.version != MODULE_VERSION) cvd[j] = file;
+    else if (file) MemPtrFree(file);
   }
-  for (i = 0; i < n; i++) {
-    int due;
-    if (!fresh && state_of(apps[i], &state) && state.version == MODULE_VERSION) continue;
-    file = load(apps[i], &state, &size);
-    if (!file) continue;
-    due = state.version != MODULE_VERSION;
-    for (j = 0; j < t && !due && fresh; j++)
-      if (cvd[j] && uses_table(file, size, cvd[j])) due = 1;
-    if (!due) {
-      MemPtrFree(file);
-      continue;
-    }
-    if (state.version && state.version != MODULE_VERSION && !DmFindDatabase(0, state.title)) {
-      DmDeleteDatabase(0, apps[i]);       /* the user deleted the application */
-    } else {
-      char title[32];
-      if (convert(file, size, title, runtime, runtime_size)) {
-        state.version = MODULE_VERSION;
-        copy_name(state.title, title, 32);
-        save(apps[i], &state);
-      }
-    }
-    MemPtrFree(file);
-  }
+
+  n = sources(SOURCE, ids);
+  for (i = 0; i < n; i++) app_file(ids[i], 0, cvd, t, runtime, runtime_size, message);
+  n = sources(SOURCE_NEW, ids);
+  for (i = 0; i < n; i++) app_file(ids[i], 1, cvd, t, runtime, runtime_size, message);
+
   for (j = 0; j < t; j++) {
     if (!cvd[j]) continue;
     MemPtrFree(cvd[j]);
-    file = load(tables[j], &state, &size);
-    if (!file) continue;
+    if (!state_of(tables[j], &state)) continue;
     state.version = MODULE_VERSION;
     save(tables[j], &state);
-    MemPtrFree(file);
   }
+  shorten(message);
+  tell(message);
+  MemPtrFree(message);
   MemHandleUnlock(rh);
   DmReleaseResource(rh);
 }

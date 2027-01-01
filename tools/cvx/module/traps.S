@@ -45,3 +45,6 @@
         trapfn EvtGetEvent, 0xA11D, 4
         trapfn WinDrawChars, 0xA220, 5
         trapfn StrLen, 0xA0C7, 2
+        trapfn DmNewRecord, 0xA055, 6
+        trapfn DmDatabaseInfo, 0xA046, 25
+        trapfn DmSetDatabaseInfo, 0xA047, 25

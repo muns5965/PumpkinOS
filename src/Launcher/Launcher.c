@@ -3194,7 +3194,8 @@ static void deploy_callback(void *data, char *msg) {
 
 // The CellVic module (tools/cvx/module), if it is there, makes applications of
 // the CellVic files which were just installed, or of all of them if it is new.
-static void CellVicModule(void) {
+// The module leaves what it did in a database, which is read and deleted here.
+static void CellVicModule(char *msg, int size) {
   DmSearchStateType state;
   UInt16 cardNo;
   LocalID dbID;
@@ -3202,6 +3203,20 @@ static void CellVicModule(void) {
 
   if (DmGetNextDatabaseByTypeCreator(true, &state, sysFileTApplication, 'CvMd', false, &cardNo, &dbID) == errNone) {
     SysAppLaunch(cardNo, dbID, 0, sysAppLaunchCmdCustomBase, NULL, &result);
+  }
+  if ((dbID = DmFindDatabase(0, "CellVic Result")) != 0) {
+    DmOpenRef db = DmOpenDatabase(0, dbID, dmModeReadOnly);
+    if (db) {
+      MemHandle h = DmQueryRecord(db, 0);
+      char *text = h ? MemHandleLock(h) : NULL;
+      if (text) {
+        StrNCopy(msg, text, size - 1);
+        msg[size - 1] = 0;
+        MemHandleUnlock(h);
+      }
+      DmCloseDatabase(db);
+    }
+    DmDeleteDatabase(0, dbID);
   }
 }
 
@@ -3211,6 +3226,7 @@ static void CheckNotifications(void) {
   Boolean appCrashed = false, appQuit = false;
   ProgressPtr prg;
   char deployMsg[256];
+  char cellvicMsg[600];
   int deployResult;
   FormType *frm;
 
@@ -3255,10 +3271,11 @@ static void CheckNotifications(void) {
 
   // CellVic files: after an install, and once at start, when a newer module may
   // have come with PumpkinOS and files may have arrived while it did not run
+  cellvicMsg[0] = 0;
   if (deploy || deployResult) data->cellvicDone = false;
   if (!data->cellvicDone && data->haveRect0 && (frm = FrmGetActiveForm()) != NULL && FrmGetFormId(frm) == MainForm) {
     data->cellvicDone = true;
-    CellVicModule();
+    CellVicModule(cellvicMsg, sizeof(cellvicMsg));
     reload = true;
   }
 
@@ -3286,6 +3303,15 @@ static void CheckNotifications(void) {
     data->lastBattery = -1;
     UpdateStatus(FrmGetActiveForm(), data, false);
     pumpkin_refresh_desktop();
+  }
+
+  if (cellvicMsg[0]) {
+    UInt16 diaState = PINGetInputAreaState();
+    FrmCustomAlert(InfoAlert, cellvicMsg, "", "");
+    if (diaState != PINGetInputAreaState()) PINSetInputAreaState(diaState);
+    data->lastMinute = -1;
+    data->lastBattery = -1;
+    UpdateStatus(FrmGetActiveForm(), data, true);
   }
 
   if (deployResult) {

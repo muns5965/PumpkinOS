@@ -139,11 +139,14 @@ The lunar calendar of `SolarToLunarDay` is a table for 1999 to 2049 in
 `cvx2prc.py`, as a 68K program), the runtime and the colours. `build_android.sh`
 bundles it in the APK.
 
-- Share a `.cvx` (or `.cvd`) with PumpkinOS: it is kept as a database of creator
-  `CvMd` and the module makes the Palm application of it. A file which the
-  converter cannot read stays and makes no application.
-- To upgrade the module alone, raise `VERSION` in `module/build.sh`, build, and
-  share the new `CellVic.prc`. The applications are made again from the kept
-  files. Their records are in databases of their own and stay. An older module
-  bundled with a later APK does not replace a newer one.
-
+- Share a `.cvx` (or `.cvd`) with PumpkinOS. The module makes the Palm
+  application and says how it went. A new file replaces the kept one, and a new
+  application the old one, only once it is complete: after a failure the old
+  application and the old file are still there. Records are in databases of
+  their own.
+- To upgrade the module alone, raise the default `VERSION` in `module/build.sh`
+  (commit it: the APK is built with it), build, and share the new
+  `CellVic.prc`. The applications are made again from the kept files. An older
+  module bundled with a later APK does not replace a newer one.
+- `CELLVIC_CFLAGS=-DFAULT_PUT` (storage full) and `-DFAULT_KILL` (stopped
+  while replacing) make builds for testing those failures.

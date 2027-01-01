@@ -99,13 +99,16 @@ void pumpkin_registry_create(UInt32 creator) {
 }
 
 // CellVic files (.cvx programs, .cvd data) are not Palm databases. Each one is
-// kept as a database of creator 'CvMd' for the CellVic module (an application,
+// stored as a database of creator 'CvMd' for the CellVic module (an application,
 // tools/cvx/module), which the Launcher calls after an install: record 0 is
 // the module's, the file follows in pieces. All the conversion is the module's,
-// so that a newer module is all it takes to change it.
+// so that a newer module is all it takes to change it. The file is stored as a
+// new one ("....new"): the module puts it in the place of the one it kept once
+// it could make the application, and tells the user how it went.
 #define CELLVIC_CREATOR 'CvMd'
 #define CELLVIC_PIECE   32000
 #define CELLVIC_STATE   36
+#define CELLVIC_COMPLETE 1  // first byte of record 0: the whole file is there
 
 static uint32_t be32_at(const uint8_t *p) {
   return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -126,7 +129,7 @@ static int cellvic_record(DmOpenRef db, const uint8_t *p, uint32_t size) {
   return rec ? 0 : -1;
 }
 
-static int cellvic_keep(vfs_session_t *session, char *path, int program, char *outName, int *updated, const char **reason) {
+static int cellvic_keep(vfs_session_t *session, char *path, int program, char *outName, const char **reason) {
   vfs_file_t *f;
   char key[dmDBNameLength];
   uint32_t size, off, n, at, i;
@@ -143,26 +146,35 @@ static int cellvic_keep(vfs_session_t *session, char *path, int program, char *o
     sys_memset(key, 0, sizeof(key));
     if (program) {
       // one per program: a new version of a file takes the place of the old
-      sys_snprintf(key, sizeof(key)-1, "CVX-%08x", be32_at(p));
+      sys_snprintf(key, sizeof(key)-1, "CVX-%08x.new", be32_at(p));
       at = be32_at(p + 4) - 0x70000;
       sys_strcpy(outName, "Cv ");
       for (i = 0; i < 28 && at < size && at + i < size && p[at + i]; i++) outName[3 + i] = p[at + i];
       outName[3 + i] = 0;
     } else {
-      sys_snprintf(key, sizeof(key)-1, "CVD-%.20s", (char *)p);
+      sys_snprintf(key, sizeof(key)-1, "CVD-%.20s.new", (char *)p);
       sys_strncpy(outName, key, dmDBNameLength - 1);
     }
     if ((dbID = DmFindDatabase(0, key)) != 0) {
       DmDeleteDatabase(0, dbID);
-      *updated = 1;
     }
     *reason = "could not store the CellVic file";
-    if (DmCreateDatabase(0, key, CELLVIC_CREATOR, program ? 'CVXa' : 'CVDa', false) == errNone &&
+    if (DmCreateDatabase(0, key, CELLVIC_CREATOR, program ? 'CVXn' : 'CVDn', false) == errNone &&
         (dbID = DmFindDatabase(0, key)) != 0 && (db = DmOpenDatabase(0, dbID, dmModeReadWrite)) != NULL) {
       r = cellvic_record(db, NULL, CELLVIC_STATE);
       for (off = 0; r == 0 && off < size; off += n) {
         n = size - off > CELLVIC_PIECE ? CELLVIC_PIECE : size - off;
         r = cellvic_record(db, p + off, n);
+      }
+      if (r == 0) {
+        MemHandle h = DmGetRecord(db, 0);
+        uint8_t *rec = h ? MemHandleLock(h) : NULL, flags = CELLVIC_COMPLETE;
+        if (rec) {
+          DmWrite(rec, 0, &flags, 1);
+          MemHandleUnlock(h);
+        }
+        if (h) DmReleaseRecord(db, 0, true);
+        if (!rec) r = -1;
       }
       DmCloseDatabase(db);
       if (r != 0) DmDeleteDatabase(0, dbID);
@@ -171,7 +183,7 @@ static int cellvic_keep(vfs_session_t *session, char *path, int program, char *o
   if (p) sys_free(p);
   vfs_close(f);
 
-  return r;
+  return r == 0 ? 1 : -1;
 }
 
 // The CellVic module which comes with PumpkinOS does not replace a newer one
@@ -199,7 +211,7 @@ static int pumpkin_deploy_file_session(vfs_session_t *session, char *path, void 
   *updated = 0;
   outName[0] = 0;
   if (path && (ext = getext(path)) != NULL && (!sys_strcasecmp(ext, "cvx") || !sys_strcasecmp(ext, "cvd"))) {
-    return cellvic_keep(session, path, !sys_strcasecmp(ext, "cvx"), outName, updated, reason);
+    return cellvic_keep(session, path, !sys_strcasecmp(ext, "cvx"), outName, reason);
   }
   if (path && (ext = getext(path)) != NULL && (!sys_strcasecmp(ext, "prc") || !sys_strcasecmp(ext, "pdb") || !sys_strcasecmp(ext, "pqa"))) {
     *reason = "could not read the file";
