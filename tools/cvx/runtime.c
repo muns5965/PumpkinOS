@@ -141,6 +141,7 @@ typedef struct {
 typedef struct {
   u8 trampoline[12];
   u8 *image;
+  u32 image_size;               /* initialized text + data, not BSS */
   const u8 *form;
   u32 handler;
   u16 count, selected, head, tail;
@@ -1466,13 +1467,67 @@ static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int i
 }
 
 /* A picture with 16 greys, two pixels a byte, as a 4 bit Palm bitmap. */
-static void put_image(const u8 *src, s16 x, s16 y, u16 w, u16 h) {
-  u16 row_bytes, size, i, j;
+/* Optional display palette for the original Albagaja 2.0 jewel set.
+ * Identify the caller, original data range and checksum rather than
+ * recoloring arbitrary 17x17 pictures. Other sets remain grayscale. */
+static u16 checksum(const u8 *p, u16 n);
+
+static int jewel_palette(Ctx *c, const u8 *src, u16 w, u16 h, RGBColor *rgb) {
+  u32 base = 0xb3d3UL, addr;
+  u16 k, expected;
+  if (c->app_id != 0x424a4144UL || w != 17 || !h || h > 17 ||
+      c->image_size < base + 6UL * 182UL + 145UL || !src) return 0;
+  if ((u32)src < (u32)c->image) return 0;
+  addr = (u32)src - (u32)c->image;
+  for (k = 0; k < 7; k++, base += 182) {
+    /* Full sprite or an even-row-aligned vertical crop of it. */
+    if (addr < base || addr >= base + 145) continue;
+    if ((u16)(addr - base) % 17 || (u16)(addr - base) + ((w * h + 1) >> 1) > 145)
+      return 0;
+    switch (k) {
+      case 0: expected = 0x6d49; rgb->r = 255; rgb->g = 42;  rgb->b = 54;  break;
+      case 1: expected = 0x140e; rgb->r = 255; rgb->g = 52;  rgb->b = 172; break;
+      case 2: expected = 0x3176; rgb->r = 0;   rgb->g = 225; rgb->b = 255; break;
+      case 3: expected = 0x3dd4; rgb->r = 0;   rgb->g = 220; rgb->b = 75;  break;
+      case 4: expected = 0xb262; rgb->r = 170; rgb->g = 65;  rgb->b = 245; break;
+      case 5: expected = 0xabef; rgb->r = 255; rgb->g = 166; rgb->b = 0;   break;
+      default:expected = 0x97de; rgb->r = 255; rgb->g = 237; rgb->b = 0;   break;
+    }
+    return checksum(c->image + base, 145) == expected;
+  }
+  return 0;
+}
+
+/* Palm V2 bitmap color table: count followed by index/R/G/B entries.
+ * The original four-bit indices, white background and black edges stay
+ * unchanged. Only the intermediate shades acquire a jewel-specific hue. */
+static void jewel_color_table(u8 *table, const RGBColor *rgb) {
+  u16 i, factor;
+  table[0] = 0;
+  table[1] = 16;
+  table += 2;
+  for (i = 0; i < 16; i++, table += 4) {
+    table[0] = (u8)i;
+    if (i == 0) table[1] = table[2] = table[3] = 255;
+    else if (i == 15) table[1] = table[2] = table[3] = 0;
+    else {
+      factor = (u16)(16 - (i * 2 / 3));
+      table[1] = (u8)((rgb->r * factor) >> 4);
+      table[2] = (u8)((rgb->g * factor) >> 4);
+      table[3] = (u8)((rgb->b * factor) >> 4);
+    }
+  }
+}
+
+static void put_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h) {
+  u16 row_bytes, size, i, j, palette_size;
+  RGBColor rgb;
   u32 n = 0;
   u8 *b, *row;
   if (!src || !w || !h || w > 160 || h > 160) return;
   row_bytes = (u16)((w + 3) / 4 * 2);
-  size = (u16)(16 + row_bytes * h); /* 12816 at most */
+  palette_size = jewel_palette(c, src, w, h, &rgb) ? 66 : 0;
+  size = (u16)(16 + palette_size + row_bytes * h);
   b = MemPtrNew(size);
   if (!b) return;
   MemSet(b, size, 0);
@@ -1481,7 +1536,11 @@ static void put_image(const u8 *src, s16 x, s16 y, u16 w, u16 h) {
   ((u16 *)b)[2] = row_bytes;
   b[8] = 4;                     /* bits per pixel */
   b[9] = 2;                     /* bitmap version */
-  row = b + 16;
+  if (palette_size) {
+    ((u16 *)b)[3] = 0x4000;      /* hasColorTable */
+    jewel_color_table(b + 16, &rgb);
+  }
+  row = b + 16 + palette_size;
   for (j = 0; j < h; j++, row += row_bytes) {
     for (i = 0; i < w; i++, n++) {
       u8 v = (n & 1) ? src[n >> 1] & 15 : src[n >> 1] >> 4;
@@ -2341,7 +2400,7 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (put_kept(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] == 2)) {
         return 0;
       } else if ((u16)a[6] == 2) {     /* 16 greys */
-        put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
+        put_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
       } else {                  /* 1 bit */
         put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], 0);
       }
@@ -2450,6 +2509,7 @@ static void run(void) {
             load_size - i < 0x8000UL ? load_size - i : 0x8000UL);
   }
   c->image = image;
+  c->image_size = load_size;
   c->form = form;
   c->app_id = meta[5];
   c->name = resource(0x7441494eUL /* tAIN */, 1000);
