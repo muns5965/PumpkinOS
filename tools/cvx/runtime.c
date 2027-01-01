@@ -153,6 +153,15 @@ typedef struct {
   u16 fill;                     /* SetPatternFill: rectangles are filled */
   u16 back, border, space;      /* and what SetPatternFill4 says with it */
   u16 window_w, window_h;
+  /* Colours for chosen 17x17 pictures (CVXp: count, then checksum, r, g, b, 0):
+   * a palette index for every picture and grey, and for the one buffer they
+   * are drawn to, which of them each pixel came from. */
+  const u8 *colors;
+  u8 ramp[8][16];
+  u8 *cmap;
+  const u8 *cmap_of;
+  u16 cmap_w, cmap_h;
+  u8 cls;
   u8 stopped, loaded;
   CvDb cvdb;
   struct { const u8 *buffer; void *bits; u16 sum, w, h; } kept[KEPT];
@@ -1465,6 +1474,73 @@ static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int i
   MemPtrFree(b);
 }
 
+static u8 color_of(Ctx *c, const u8 *src, u16 w, u16 h) {
+  u16 k, q = 0, n;
+  if (!c->colors || !src || w != 17 || h != 17) return 0;
+  for (k = 0; k < 145; k++) q = (u16)((q << 1 | q >> 15) + src[k]);
+  n = be16(c->colors);
+  for (k = 0; k < n && k < 7; k++)
+    if (be16(c->colors + 2 + k * 6) == q) return (u8)(k + 1);
+  return 0;
+}
+
+/* greys times the colour; white stays white, row 0 is plain grey */
+static void load_colors(Ctx *c) {
+  u16 k, v, j, n;
+  RGBColor rgb;
+  c->colors = resource(0x43565870UL /* CVXp */, 1000);
+  if (!c->colors) return;
+  n = be16(c->colors);
+  for (k = 0; k < 8; k++)
+    for (v = 0; v < 16; v++) {
+      u8 part[3];
+      u16 light = (u16)(255 - v * 17);
+      u16 lift = (u16)(light + (light >> 1));   /* dark pictures stay readable */
+      if (lift > 255) lift = 255;
+      for (j = 0; j < 3; j++) {
+        u16 base = k && k <= n ? c->colors[2 + (k - 1) * 6 + 2 + j] : 255;
+        u16 x = k && k <= n ? (u16)((u16)(lift * base) / 255) : light;
+        if (v == 0) x = 255;
+        part[j] = (u8)x;
+      }
+      rgb.index = 0;
+      rgb.r = part[0];
+      rgb.g = part[1];
+      rgb.b = part[2];
+      c->ramp[k][v] = (u8)WinRGBToIndex(&rgb);
+    }
+}
+
+/* the same picture as put_image, 8 bit, in the colours */
+static int put_colored(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h) {
+  const u8 *map = 0;
+  u16 row_bytes, i, j;
+  u32 n = 0, size;
+  u8 *b, *row, one = 0;
+  if (!c->colors || !src || !w || !h || w > 160 || h > 160) return 0;
+  if (src == c->cmap_of && w == c->cmap_w && h == c->cmap_h) map = c->cmap;
+  else if (!(one = color_of(c, src, w, h))) return 0;
+  row_bytes = (u16)((w + 1) & ~1);
+  size = 16 + (u32)(u16)(row_bytes * h);
+  b = MemPtrNew(size);
+  if (!b) return 0;
+  MemSet(b, size, 0);
+  ((u16 *)b)[0] = w;
+  ((u16 *)b)[1] = h;
+  ((u16 *)b)[2] = row_bytes;
+  b[8] = 8;
+  b[9] = 2;
+  row = b + 16;
+  for (j = 0; j < h; j++, row += row_bytes)
+    for (i = 0; i < w; i++, n++) {
+      u8 v = (n & 1) ? src[n >> 1] & 15 : src[n >> 1] >> 4;
+      row[i] = c->ramp[(map ? map[n] : one) & 7][v];
+    }
+  WinDrawBitmap(b, x, y);
+  MemPtrFree(b);
+  return 1;
+}
+
 /* A picture with 16 greys, two pixels a byte, as a 4 bit Palm bitmap. */
 static void put_image(const u8 *src, s16 x, s16 y, u16 w, u16 h) {
   u16 row_bytes, size, i, j;
@@ -1598,6 +1674,8 @@ static void window_pixel(Ctx *c, s16 x, s16 y, u8 v) {
   u32 n;
   if (x < 0 || y < 0 || (u16)x >= c->window_w || (u16)y >= c->window_h) return;
   n = mul(y, c->window_w) + x;
+  if (c->cmap_of == c->window && c->cmap_w == c->window_w && c->cmap_h == c->window_h)
+    c->cmap[n] = c->cls;
   if (n & 1) c->window[n >> 1] = (u8)((c->window[n >> 1] & 0xf0) | v);
   else c->window[n >> 1] = (u8)((c->window[n >> 1] & 0x0f) | (v << 4));
 }
@@ -1612,6 +1690,19 @@ static void window_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h, int 
   u16 i, j;
   u32 n = 0;
   if (!src || w > 320 || h > 320) return;
+  c->cls = grey ? color_of(c, src, w, h) : 0;
+  if (c->cls && (c->cmap_of != c->window || c->cmap_w != c->window_w || c->cmap_h != c->window_h)) {
+    u32 size = mul(c->window_w, c->window_h);
+    if (c->cmap) MemPtrFree(c->cmap);
+    c->cmap = size && size <= 0x8000UL ? MemPtrNew(size) : 0;
+    c->cmap_of = 0;
+    if (c->cmap) {
+      MemSet(c->cmap, size, 0);
+      c->cmap_of = c->window;
+      c->cmap_w = c->window_w;
+      c->cmap_h = c->window_h;
+    }
+  }
   for (j = 0; j < h; j++) {
     for (i = 0; i < w; i++, n++) {
       u8 v;
@@ -1620,6 +1711,7 @@ static void window_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h, int 
       window_pixel(c, x + i, y + j, v);
     }
   }
+  c->cls = 0;
 }
 
 static char *number(char *p, char *end, u32 v, u16 base, int negative, u16 width, char pad) {
@@ -2341,7 +2433,8 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (put_kept(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] == 2)) {
         return 0;
       } else if ((u16)a[6] == 2) {     /* 16 greys */
-        put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
+        if (!put_colored(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]))
+          put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
       } else {                  /* 1 bit */
         put_rec((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[3], 0);
       }
@@ -2442,6 +2535,7 @@ static void run(void) {
   if (!c || !image) return;
   image = (u8 *)((u32)image + (u32)LINKS * STUB);
   MemSet(c, sizeof(Ctx), 0);
+  load_colors(c);
   MemSet(image, total, 0);
   for (i = 0; i < load_size; i += 0x8000UL) { /* CVXt 1000, 1001 ...: 32 KB each */
     const u8 *piece = resource(0x43565874UL /* CVXt */, 1000 + (u16)(i >> 15));
