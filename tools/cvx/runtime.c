@@ -2201,6 +2201,16 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       c->dialog = 0;
       load_form(c);
       return 1;
+    case 0x030d: { /* ButtonGroupGetSelectedButtonID(group) */
+      u16 j;
+      for (j = 0; j < c->count; j++) {
+        u16 type = c->comp[j].type;
+        if (type != PUSHBUTTONC && type != RADIOBUTTONC) continue;
+        if (be16(c->obj[j] + 28) != (u16)a[0]) continue;
+        if (c->obj[j][10] || c->selected == j + 1) return c->comp[j].id;
+      }
+      return 0;
+    }
     case 0x0310: /* FormSetEventHandler */
       c->handler = a[0];
       return 0;
