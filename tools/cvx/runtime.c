@@ -1489,6 +1489,20 @@ static int posted_key(Ctx *c, u8 byte) {
 
 static int pressed_look(u8 t) { return t == BUTTONC || t == POPUPTRIGGERC || t == DBOXTRIGGERC || t == REPEATBUTTONC; }
 
+/* Our font is taller than the one of the CellVic: a word which a program writes
+ * into a low box (the icon of the reading log) is moved up so that it does not
+ * cover the lower edge. */
+static s16 inside_box(const Ctx *c, s16 x, s16 y) {
+  u16 i;
+  for (i = 0; i < c->count; i++) {
+    const Comp *p = &c->comp[i];
+    if (p->type == DBOXTRIGGERC && x >= p->left && x <= p->right &&
+        y > p->top && y <= p->bottom && y + 11 > p->bottom && p->bottom - p->top >= 11)
+      return (s16)(p->bottom - 11);
+  }
+  return y;
+}
+
 /* A program gets the pen on a button too, before the selection: Pharaoh
  * ignores its buttons while the last place the pen was lifted is on the board. */
 static int pen_too(u8 t) {
@@ -2826,6 +2840,7 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return format((char *)a[0], a[1], (const char *)a[2], a + 3);
     case 0x063c: /* FMDrawString(x, y, text) */
       if (a[2]) {
+        a[1] = (u32)inside_box(c, (s16)a[0], (s16)a[1]);
         chars_in(c, (const char *)a[2], StrLen((const char *)a[2]), (s16)a[0], (s16)a[1]);
         color_text(c, (s16)a[0], (s16)a[1]);
         if (c->laying && c->reverse && StrLen((const char *)a[2]) < (s16)sizeof(c->late.text)) {
