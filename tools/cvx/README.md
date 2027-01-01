@@ -31,13 +31,13 @@ Seventeen applications, desktop build of PumpkinOS only (not tried on a phone).
 | vexed | yes | ok, with the button pictures | one block move | FMSetFont |
 | omok | yes | ok | stones are placed | CheckBoxSelectOn, SetPatternFill |
 | alba | yes | title and board in greys | play untried | FMSetFont, strx_printv |
-| clock | yes | time, calendar and lunar date; calendar crowded (no small font) | untried | database calls, FMSetFont |
+| clock | yes | time, calendar and lunar date; calendar crowded (no small font) | untried | FMSetFont; words of another program's tables are not seen |
 | pharaoh | yes | board, walls and buttons; level and move count missing | untried | SoundOff, AlarmSoundOn |
 | godori | yes | panics | - | writes the screen address register |
 | bluemarble | no | - | - | program over 64 KB |
-| reading log | yes | black screen | untried | database calls |
-| cash book | yes | only one button | untried | database and table calls |
-| subway, puzzle bobble, bible | no | - | - | program over 64 KB |
+| reading log | yes | management screens without their lists and buttons | untried | tables, RequestToApplication |
+| cash book | yes | only one button | untried | tables, GetSystemToolStatus |
+| subway, puzzle bobble, bible, picture viewer, UTF-8 font library | no | - | - | program over 64 KB; the viewer also looks for the library |
 
 ## Screen switching and time
 
@@ -45,6 +45,27 @@ Seventeen applications, desktop build of PumpkinOS only (not tried on a phone).
 buffer; lines, shapes and text are not drawn there. The units of
 `RefTimeRead` (milliseconds) and `RefFineTimeRead` (microseconds) are
 assumptions, the SDK headers do not say.
+
+## Databases
+
+`cvdb.c` keeps the DBM calls in one Palm database for each application
+(`CvDB_` and its id), so tables, categories and records last. The format has a
+version number; a database of another version is left alone. A call that is not
+there, or a write that fails, returns an error and never success.
+
+- At most 4 open scans, as in the SDK. A record is deleted for good whatever
+  the kind of deletion asked for. Dropping a category keeps its records, in
+  category 0.
+- Applications do not see each other's tables.
+- While AppMain(REQ_INITDB) runs, every database call fails: tables are made at
+  the normal start.
+- Not there: field changes of a table, index scans, record status, sync, the
+  list of tables.
+
+`test/run.sh` runs a CellVic program of its own twice over one store: add,
+change and delete, Korean strings, order, categories, errors, what is there
+after it is closed from outside, and that a second id sees none of it. A full
+storage is not tried.
 
 ## Saved state and diagnostics
 
@@ -54,7 +75,7 @@ assumptions, the SDK headers do not say.
   "CellVic 진단: <name>", as a hexadecimal number (trap, then call number). The
   memo is rewritten on the next run.
 
-Not done: menus (help, about), databases, sound, network,
+Not done: menus (help, about), tables on screen, CVD files, shared libraries, sound, network,
 several component types. The thick lines between the 3x3 sudoku boxes are
 drawn by the runtime, not by the application's form.
 

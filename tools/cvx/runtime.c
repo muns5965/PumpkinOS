@@ -22,6 +22,8 @@ void *DmGet1Resource(u32 type, u16 id);
 u8 SysHandleEvent(void *event);
 void EvtGetEvent(void *event, s32 timeout);
 void WinDrawChars(const char *s, s16 len, s16 x, s16 y);
+#include "cvdb.h"
+
 typedef struct { s16 x, y, w, h; } Rect;
 void WinEraseRectangle(const Rect *r, u16 corner);
 void WinInvertRectangle(const Rect *r, u16 corner);
@@ -105,6 +107,7 @@ typedef struct {
   u16 fill;                     /* SetPatternFill: rectangles are filled */
   u16 window_w, window_h;
   u8 stopped, loaded;
+  CvDb cvdb;
   struct { u16 type, object, data; } queue[QUEUE];
   u16 popup;                    /* component index + 1 set by PopupSetList */
   const char *const *items;
@@ -818,6 +821,10 @@ static void missing(Ctx *c, u16 sel) {
 }
 
 u32 cv_call(Ctx *c, u16 sel, u32 *a) {
+  {
+    u32 result;
+    if (cvdb_call(&c->cvdb, sel, a, &result)) return result;
+  }
   Comp *p;
   u16 plain = 0;
   switch (sel) {
@@ -1131,9 +1138,15 @@ static void run(void) {
   }
   /* A CellVic program stays in memory, so what it sets up when it is installed
    * (some do their first level there) is there at every later start. Here the
-   * program is loaded anew each time: AppMain(REQ_INITDB, 0) comes first. */
+   * program is loaded anew each time: AppMain(REQ_INITDB, 0) comes first.
+   * The databases are shut to that call: some would ask to delete what is
+   * there, or write into memory that only a normal start sets up. */
+  c->cvdb.app_id = c->app_id;
+  c->cvdb.shut = 1;
   ((s32 (*)(s32, s32))image)(3, 0);
+  c->cvdb.shut = 0;
   ((s32 (*)(s32, s32))image)(0, 0);     /* AppMain(NORMAL_START, 0) */
+  cvdb_close(&c->cvdb);
   if (palm_form) FrmDeleteForm(palm_form);
   MemPtrFree(image);
   MemPtrFree(c);

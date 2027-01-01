@@ -58,6 +58,12 @@
         trapfn DmWrite, 0xA076, 8
         trapfn MemHandleUnlock, 0xA022, 2
         trapfn DmCreateDatabase, 0xA041, 8
+        trapfn DmFindDatabase, 0xA045, 3
+        trapfn DmOpenDatabase, 0xA049, 5
+        trapfn DmGetRecord, 0xA05C, 3
+        trapfn DmResizeRecord, 0xA05D, 5
+        trapfn DmRemoveRecord, 0xA056, 3
+        trapfn MemHandleSize, 0xA02D, 2
 
 | Every CellVic system call of the application lands here. The stub did
 | "jsr trampoline" followed by a word with (trap << 8 | number); the

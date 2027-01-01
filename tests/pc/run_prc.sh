@@ -14,10 +14,13 @@ PRC=${1:-}; SECS=${2:-6}; shift; shift
 [ -f "$PRC" ] || { echo "usage: $0 app.prc [seconds] [x,y ...]"; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 OUT="$HERE/out"; mkdir -p "$OUT"; ID=$(basename "$PRC" .prc)
-RUN=$(mktemp -d "${TMPDIR:-/tmp}/pumpkin.XXXXXX")
+# KEEP=dir uses that directory and leaves what is stored in it for the next run
+RUN=${KEEP:-$(mktemp -d "${TMPDIR:-/tmp}/pumpkin.XXXXXX")}
 mkdir -p "$RUN/vfs/app_storage" "$RUN/script"
-cp -R "$ROOT/vfs/app_install" "$ROOT/vfs/app_card" "$RUN/vfs/"
-ln -s "$ROOT/bin" "$RUN/bin"
+if [ ! -e "$RUN/bin" ]; then
+  cp -R "$ROOT/vfs/app_install" "$ROOT/vfs/app_card" "$RUN/vfs/"
+  ln -s "$ROOT/bin" "$RUN/bin"
+fi
 # RECEIVE=1 installs the PRC the way a file opened while the app was closed
 # arrives on a phone (use with FROM_LAUNCHER=1)
 DEST="$RUN/vfs/app_install"
