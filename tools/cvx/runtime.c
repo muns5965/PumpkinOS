@@ -945,8 +945,8 @@ u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0449: /* SaveImage(picture, x, y, width, height, type) */
       save_image((u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[5] == 2);
       return 0;
-    case 0x0547: /* GetOSVersion; that of the firmware looked at */
-      return (u32)"ver 1.1";
+    case 0x0547: /* GetOSVersion: programs use their greys only on 1.5 */
+      return (u32)"ver 1.5";
     case 0x0743: /* TimeoutPeriodic(id, milliseconds) */
       return timer_start(c, (u32 *)a[0], a[1], 1);
     case 0x0744: /* TimeoutId(id, milliseconds, periodic) */
