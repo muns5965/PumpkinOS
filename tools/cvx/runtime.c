@@ -604,12 +604,19 @@ static int system_arrow(const Comp *p, u16 id) {
 static void draw(Ctx *c, u16 i) {
   Comp *p = &c->comp[i];
   u8 *o = c->obj[i];
-  s16 y;
+  s16 y, h;
   int named;
   if (!o || !o[8] || p->type == 0) return;
   y = p->top + (p->bottom - p->top + 1 - 11) / 2;
+  h = p->bottom - p->top + 1;
+  /* a tick box stands at the top of its region and leaves the rest of it: the
+   * line under the title of the five-in-a-row game runs through there */
+  if (p->type == CHECKBOXC || p->type == RADIOBUTTONC) {
+    y = p->top;
+    if (h > 11) h = 11;
+  }
   if (!(c->laying && p->type == LABELC))
-    erase(p->left, p->top, p->right - p->left + 1, p->bottom - p->top + 1);
+    erase(p->left, p->top, p->right - p->left + 1, h);
   if (put_picture(p, c->picture[i]) ||
       (p->type == BUTTONC && system_arrow(p, c->picture[i]))) {
     if (i + 1 == c->selected || (p->type == PUSHBUTTONC && o[10])) invert_inside(p);
