@@ -52,8 +52,9 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 
 - 효과음, 알람 (`SoundOn`, `SoundOff`, `SetAlarm`, `AlarmSoundOn`)
 - `비분류` 분류는 MemoDB에서 목록에 없는 특수 분류로 답합니다 (다이어리 동작에서 추정, 실기 미확인)
-- 도움말·정보 창 (`ShowHelpMessage`, `ShowAbout`)
-- 적외선 전송, 다른 앱 호출, 암호 상자, 전원·시스템 도구
+- 도움말·정보 창은 실행기가 그린 창이라 원본 기기와 모양이 다를 수 있습니다 (PC 시험은 스도쿠·오목)
+- 적외선 전송, 암호 상자, 창 제목 바꾸기(`FormSetTitle`)
+- 다른 앱 호출은 "그 앱 없음"으로, 암호는 "설정 안 됨"으로 답합니다. 시스템 도구는 상태 값만 기억합니다
 - 화면 직접 접근과 일부 그리기 (`GetScreenMem`, `LCDPutChar`, `DrawArc`, `DrawVector`)
 - CVD 내보내기, 공유 라이브러리, 네트워크, 목록 컴포넌트, 여러 줄 입력칸
 
@@ -64,28 +65,27 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 
 | 앱 | 미구현 호출 |
 |---|---|
-| 오목 | ShowHelpMessage, SoundOn |
-| PHARAOH | ShowAbout, ShowHelpMessage, SoundOff, GetSysUID, AlarmSoundOn |
-| Vexed | ShowAbout, ShowHelpMessage |
-| SUDOKU | 0x0254, ShowAbout, ShowHelpMessage |
-| 체스 | ShowAbout, ShowHelpMessage, AlarmSoundOn |
-| 2인용장기판 | ShowAbout, ShowHelpMessage |
-| Freecell | ExchangeRec, DrawArc, DrawVector, 0x0458, 0x0459, ShowAbout, ShowHelpMessage, SoundOn |
+| 오목 | SoundOn |
+| PHARAOH | SoundOff, GetSysUID, AlarmSoundOn |
+| Vexed | 없음 |
+| SUDOKU | 0x0254 |
+| 체스 | AlarmSoundOn |
+| 2인용장기판 | 없음 |
+| Freecell | ExchangeRec, DrawArc, DrawVector, 0x0458, 0x0459, SoundOn |
 | 사천성 | 없음 |
-| 부루마불 4XG | TableSetLoadCallback, ShowAbout, FormSetTitle, Mfabs, SystemToolEnable, SystemToolDisable, ShowHelpMessage, UseNilEvent |
-| 알바가자! | ExchangeRec, DrawArc, DrawVector, 0x0458, 0x0459, ShowHelpMessage, SoundOn, SoundOff, GetSysUID |
-| 탁상시계 | PowerCtrlEnable, PowerCtrlDisable, ShowHelpMessage |
-| ARAM | 0x0257, 0x0258, 0x0259, 0x042c, 0x042e, 0x042f, 0x0441, 0x0442, 0x0443, 0x0444, 0x044d, 0x0473, 0x0474, 0x0475, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, SetAppAlert, KillAppAlert, IsLcdDeviceOn, FormSetTitle, GetSysValue, ShowHelpMessage, RequestToApplication, SoundOff, GetSysUID |
-| 메모장PLUS | ComponentEventHandler, GRPutDefaultBitmap, 0x042c, 0x042e, 0x042f, GetAppInfoWithAID, GetOrgAppID, IrSendDBRecords, GetAddrInfo, GetPWBoxDo, ShowHelpMessage, RequestToApplication, ChangeToApplication |
-| 독서기록 | 0x044d, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, GetOrgAppID, ShowHelpMessage, RequestToApplication |
-| 금전출납부 | 0x044d, 0x045c, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, GetSystemToolStatus, GetOrgAppID, FormSetTitle, IrSendDBRecords, SystemToolEnable, SystemToolDisable, GetAddrInfo, ShowHelpMessage, RequestToApplication, ChangeToApplication |
-| 지하철PLUS | GetAppInfoWithAID, SystemToolEnable, SystemToolDisable, ShowHelpMessage, ChangeToApplication |
-| MY D@YS | GetScreenMem, ButtonGroupSetMultiSelectMode, ComponentEventHandler, GRPutDefaultBitmap, 0x042c, 0x042e, 0x042f, EventPutKeyboardEvent, DBMGetCompInfoCats, GetAppInfoWithAID, GetOrgAppID, FMTruncateString_NoWR, FontShrinkDrawString_NoWR, DBMMoveCategory, FormSetTitle, FMGetStringHeight, IrSendDBRecords, GetAddrInfo, GetPWBoxDo, ShowHelpMessage, RequestToApplication, ChangeToApplication, SetAlarm, SoundOff, LunarToSolarDay, AlarmSoundOn |
-| 피그뷰 | GetScreenMem, GetDisplayX, GetLogicalY, LCDPutChar, 0x0460, 0x0461, 0x0462, FindLibrary, FMGetStringHeight, FMGetCursorPos, SystemToolEnable, SystemToolDisable, GetPWBoxDo, GetPasswordStatus, ShowHelpMessage, RequestToApplication, ChangeToApplication, GetSecShowMode |
-| ACON | 0x044d, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, GetSystemToolStatus, GetOrgAppID, FormSetTitle, SystemToolEnable, ShowHelpMessage, GetSysOwner |
-| 고도리 | GetSystemToolStatus, SystemToolEnable, SystemToolDisable |
-| 퍼즐버블 | 0x045c, Mpow, SystemToolEnable, SystemToolDisable, SoundOn |
-| 다이어리 | - | O | 정상 (모듈 19) | 등록·수정·삭제, 재실행 유지, 전체 보호·해제 (PC) |
+| 부루마불 4XG | TableSetLoadCallback, FormSetTitle, Mfabs, UseNilEvent |
+| 알바가자! | ExchangeRec, DrawArc, DrawVector, 0x0458, 0x0459, SoundOn, SoundOff, GetSysUID |
+| 탁상시계 | 없음 |
+| ARAM | 0x0257, 0x0258, 0x0259, 0x042c, 0x042e, 0x042f, 0x0441, 0x0442, 0x0443, 0x0444, 0x044d, 0x0473, 0x0474, 0x0475, TotalDBUsed, TotalDBSize, SetAppAlert, KillAppAlert, FormSetTitle, GetSysValue, SoundOff, GetSysUID |
+| 메모장PLUS | ComponentEventHandler, GRPutDefaultBitmap, 0x042c, 0x042e, 0x042f, IrSendDBRecords, GetAddrInfo, GetPWBoxDo, ChangeToApplication |
+| 독서기록 | 0x044d, TotalDBUsed, TotalDBSize |
+| 금전출납부 | 0x044d, 0x045c, TotalDBUsed, TotalDBSize, FormSetTitle, IrSendDBRecords, GetAddrInfo, ChangeToApplication |
+| 지하철PLUS | ChangeToApplication |
+| MY D@YS | GetScreenMem, ButtonGroupSetMultiSelectMode, ComponentEventHandler, GRPutDefaultBitmap, 0x042c, 0x042e, 0x042f, EventPutKeyboardEvent, DBMGetCompInfoCats, FMTruncateString_NoWR, FontShrinkDrawString_NoWR, DBMMoveCategory, FormSetTitle, FMGetStringHeight, IrSendDBRecords, GetAddrInfo, GetPWBoxDo, ChangeToApplication, SetAlarm, SoundOff, LunarToSolarDay, AlarmSoundOn |
+| 피그뷰 | GetScreenMem, GetDisplayX, GetLogicalY, LCDPutChar, 0x0460, 0x0461, 0x0462, FindLibrary, FMGetStringHeight, FMGetCursorPos, GetPWBoxDo, ChangeToApplication, GetSecShowMode |
+| ACON | 0x044d, TotalDBUsed, TotalDBSize, FormSetTitle, GetSysOwner |
+| 고도리 | 없음 |
+| 퍼즐버블 | 0x045c, Mpow, SoundOn |
 | UTF8 FontLib | ChangeToApplication |
 
 ## Forms, dialogs and input

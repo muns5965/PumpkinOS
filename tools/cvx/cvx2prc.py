@@ -81,7 +81,10 @@ def main(code_path, cvx_path, prc_path, cvd_paths=()):
     if not forms:
         die('no form resource')
 
-    name = d[struct.unpack_from('>I', d, 4)[0] - 0x70000:].split(b'\0')[0].decode('cp949', 'replace')
+    named = d[struct.unpack_from('>I', d, 4)[0] - 0x70000:]
+    name = named.split(b'\0')[0].decode('cp949', 'replace')
+    version = named[:64].split(b'\0')[1:]
+    version = next((v for v in version if v), b'')
     title = ('Cv ' + name).encode('cp949', 'replace')[:31]
     creator = ('Cv' + (name + 'xx')[:2]).encode('ascii', 'replace')[:4]
     app_id = struct.unpack_from('>I', d, 0)[0]
@@ -89,6 +92,7 @@ def main(code_path, cvx_path, prc_path, cvd_paths=()):
     entries = [(b'code', 0, struct.pack('>4I', 4, 4, 0, 0)), (b'code', 1, code),
                (b'tAIN', 1000, title + b'\0'),
                (b'CVXm', 1000, meta),
+               *([(b'tver', 1000, version[:15] + b'\0')] if version.startswith(b'Ver') else []),
                (b'CVXr', 1000, relocs)] + [(b'CVXf', i, blob) for i, blob in forms]
     # a resource stops short of 64 KB: the program goes in 32 KB pieces
     image = d[start:start + text + data]

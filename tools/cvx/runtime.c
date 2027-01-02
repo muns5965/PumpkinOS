@@ -217,6 +217,7 @@ typedef struct {
   u16 nmissing, missing[MISSING];
   u8 lcd;                       /* the core has the registers and the clock */
   u32 lcd_tick;                 /* when the program's buffer was last shown */
+  u32 tools_off;                /* SystemToolDisable: bits taken away */
 } Ctx;
 
 /* Big-endian like the 68000 and always at even addresses. (Assembling these
@@ -234,7 +235,7 @@ __attribute__((section(".mid.post"))) static void post(Ctx *c, u16 type, u16 obj
   c->tail = next;
 }
 
-static void frame(s16 l, s16 t, s16 r, s16 b) {
+__attribute__((section(".mid.frame"))) static void frame(s16 l, s16 t, s16 r, s16 b) {
   WinDrawLine(l, t, r, t);
   WinDrawLine(l, b, r, b);
   WinDrawLine(l, t, l, b);
@@ -861,7 +862,7 @@ static void restore_screen(Ctx *c, void *saved) {
 
 /* A program may build a label in a local buffer: on CellVic it was on the
  * screen before the buffer went, here a dialog draws it again later. */
-static const char *keep_label(char **kept, const char *text) {
+__attribute__((section(".mid.keep_label"))) static const char *keep_label(char **kept, const char *text) {
   char here;
   u32 at = (u32)text, sp = (u32)&here;
   char *copy = 0;
@@ -1076,7 +1077,7 @@ static u16 timer_due(Ctx *c, s32 *wait) {
 }
 
 /* Waits for the pen; returns 0 when the application has to stop. */
-static int tap(Ctx *c, s16 *x, s16 *y) {
+__attribute__((section(".mid.tap"))) static int tap(Ctx *c, s16 *x, s16 *y) {
   PalmEvent e;
   u8 down = 0;        /* the pen which opened a box may still be on the screen */
   for (;;) {
@@ -1213,7 +1214,7 @@ static u16 message(Ctx *c, const char *caption, const char *msg, u16 flags) {
 
 /* The day picker of the CellVic (OpenSelectDate): a month with arrows for the
  * month and the year. Returns 1 and the day, 0 when it was given up. */
-static char *put_number(char *at, u16 n) {
+__attribute__((section(".mid.put_number"))) static char *put_number(char *at, u16 n) {
   u16 d, on = 0;
   for (d = 1000; d; d /= 10) {
     u16 digit = (u16)(n / d % 10);
@@ -1881,7 +1882,7 @@ static u16 index_of(Ctx *c, u32 id) {   /* component index + 1 */
 /* Calendar. The U32 form of a date is in cvdate.h. */
 static const u16 month_start[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
 
-static int leap_year(u16 y) { return !(y & 3) && (y % 100 || !(y % 400)); }
+__attribute__((section(".mid.leap_year"))) static int leap_year(u16 y) { return !(y & 3) && (y % 100 || !(y % 400)); }
 
 static u16 days_in_month(u16 y, u16 m) {
   if (m < 1 || m > 12) return 0;
@@ -2003,7 +2004,7 @@ static void load_colors(Ctx *c) {
 /* Areas of the screen in which white or black becomes a colour: what the
  * system draws itself, such as buttons and the program's icon. */
 /* One area: 8 bytes, x1 y1 x2 y2, what to colour, the colour. */
-static void color_area(Ctx *c, const u8 *a) {
+__attribute__((section(".mid.color_area"))) static void color_area(Ctx *c, const u8 *a) {
   static const u8 black[3] = { 0, 0, 0 };
   u16 from_colour = a[4] == 1 ? rgb_index(black) : 0;
   u16 coords = WinSetCoordinateSystem(144);     /* double */
@@ -2090,7 +2091,7 @@ static u8 tile_of(Ctx *c, const u8 *src, u16 w, u16 h) {
   return 0;
 }
 
-static u8 tile_pixel(const u8 *src, u16 i, u16 j) {
+__attribute__((section(".mid.tile_pixel"))) static u8 tile_pixel(const u8 *src, u16 i, u16 j) {
   if ((src[(j << 1) + (i >> 3)] >> (7 - (i & 7))) & 1)
     return i < 2 || i > 13 || j < 3 || j > 14 ? 15 : 14;
   if (!i || i == 15 || !j) return 0;  /* the corners outside the rim */
@@ -2146,7 +2147,7 @@ __attribute__((section(".mid.put_image"))) static void put_image(const u8 *src, 
 
 /* The application's own memory. Palm OS gives back what is left when the
  * application ends, as the chunks belong to it. */
-static void *allocate(u32 size, int clear) {
+__attribute__((section(".mid.allocate"))) static void *allocate(u32 size, int clear) {
   void *p;
   if (!size || size > 0x100000UL) return 0;
   p = MemPtrNew(size);
@@ -2383,7 +2384,7 @@ static char *number(char *p, char *end, u32 v, u16 base, int negative, u16 width
 }
 
 /* SnPrintf with %d %u %x %X %c %s, a width and l; the arguments are 4 bytes. */
-static u16 format(char *out, u32 size, const char *f, const u32 *a) {
+__attribute__((section(".mid.format"))) static u16 format(char *out, u32 size, const char *f, const u32 *a) {
   char *p = out, *end;
   if (!out || !size || !f) return 0;
   end = out + size - 1;
@@ -2444,7 +2445,7 @@ __attribute__((section(".mid.line"))) static void line(u16 grey, s16 x1, s16 y1,
 
 /* An outline: for each row the widest x inside the ellipse, joined to the
  * row before so that there are no gaps. Only 16 x 16 bit multiplications. */
-static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry, u16 filled) {
+__attribute__((section(".mid.ellipse"))) static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry, u16 filled) {
   s16 dy, x, prev = -1;
   u32 limit;
   if (rx > 120 || ry > 120) return;
@@ -2650,6 +2651,120 @@ __attribute__((section(".far.fine"))) static u32 fine_time(Ctx *c) {
   return (t << 13) + (t << 10) + (t << 9) + (t << 8) + (t << 4);
 }
 
+/* The windows of ShowHelpMessage and ShowAbout. */
+#define HELP_TOP 34
+#define HELP_ROWS ((140 - HELP_TOP) / LINE)
+
+static void bar(const char *title) {
+  Rect r = { 0, 0, 160, 15 };
+  erase(0, 0, 160, 160);
+  if (title) text(title, 2, 157, 2, 1);
+  WinInvertRectangle(&r, 0);
+}
+
+static void button(s16 l, s16 r, const char *label) {
+  frame(l, 144, r, 157);
+  text(label, l + 1, r - 1, 145, 1);
+}
+
+/* APPHELPMSG: the caption at 0, then for an application's help (flag 1) the
+ * number of subjects (4), the one to start with (5), their names (6) and their
+ * texts (10); the other kinds have one text at 4. */
+__attribute__((section(".far.help"), noinline)) static u32 show_help(Ctx *c, const u8 *m, u8 flag) {
+  const char *const *subjects = 0;
+  const char *const *texts = 0;
+  const char *msg;
+  u16 count = 0, at = 0, top = 0, choosing = 0, i, n, total;
+  s16 x, y, row;
+  void *under;
+  if (!m || flag > 2) return 0;
+  if (flag == 1) {
+    count = m[4];
+    subjects = (const char *const *)be32(m + 6);
+    texts = (const char *const *)be32(m + 10);
+    if (!count || !subjects || !texts) return 0;
+    if (m[5] < count) at = m[5];
+    msg = texts[at];
+  } else msg = (const char *)be32(m + 4);
+  under = save_screen();
+  for (;;) {
+    const char *p = msg;
+    bar((const char *)be32(m));
+    total = 0;
+    row = flag == 1 ? HELP_TOP : 18;
+    while (p && *p) {
+      u16 len;
+      n = FntWordWrap(p, 152);
+      if (!n) break;
+      len = n;
+      while (len && (p[len - 1] == '\n' || p[len - 1] == ' ' || p[len - 1] == '\r')) len--;
+      if (total >= top && total < top + HELP_ROWS) {
+        chars(p, len, 4, row);
+        row += LINE;
+      }
+      p += n;
+      total++;
+    }
+    if (flag == 1) {
+      frame(2, 17, 157, 30);
+      text(subjects[at], 5, 140, 18, 0);
+      text("▼", 142, 156, 18, 1);
+    }
+    if (top) button(4, 30, "▲");
+    if (top + HELP_ROWS < total) button(34, 60, "▼");
+    button(116, 155, "닫기");
+    if (choosing) {             /* the list of subjects, over the text */
+      u16 rows = count > 10 ? 10 : count, first = at >= 10 ? at - 9 : 0;
+      erase(2, 30, 156, rows * LINE + 3);
+      frame(2, 30, 157, 32 + rows * LINE);
+      for (i = 0; i < rows; i++) {
+        text(subjects[first + i], 5, 154, 32 + i * LINE, 0);
+        if (first + i == at) {
+          Rect r = { 3, (s16)(32 + i * LINE), 154, LINE };
+          WinInvertRectangle(&r, 0);
+        }
+      }
+    }
+    if (!tap(c, &x, &y) || c->stopped) break;
+    if (choosing) {
+      u16 rows = count > 10 ? 10 : count, first = at >= 10 ? at - 9 : 0;
+      choosing = 0;
+      if (y >= 32 && y < 32 + rows * LINE) {
+        at = first + (y - 32) / LINE;
+        msg = texts[at];
+        top = 0;
+      }
+      continue;
+    }
+    if (flag == 1 && y >= 17 && y <= 30) { choosing = 1; continue; }
+    if (y < 142) continue;
+    if (x >= 116) break;
+    if (x <= 31 && top) top = top > HELP_ROWS ? top - HELP_ROWS : 0;
+    else if (x >= 33 && x <= 61 && top + HELP_ROWS < total) top += HELP_ROWS;
+  }
+  restore_screen(c, under);
+  return 1;
+}
+
+/* The name and, when the converter kept it, the version. */
+__attribute__((section(".far.help"), noinline)) static void show_about(Ctx *c) {
+  const char *version = resource(0x74766572UL /* tver */, 1000);
+  const char *name = c->name;
+  s16 x, y;
+  void *under = save_screen();
+  if (name[0] == 'C' && name[1] == 'v' && name[2] == ' ') name += 3;
+  erase(12, 34, 137, 90);
+  frame(12, 34, 148, 123);
+  text(name, 16, 145, 48, 1);
+  text(version, 16, 145, 66, 1);
+  frame(62, 103, 98, 116);
+  text("닫기", 63, 97, 104, 1);
+  while (tap(c, &x, &y) && !c->stopped) {
+    if (x >= 62 && x <= 98 && y >= 103 && y <= 116) break;
+  }
+  restore_screen(c, under);
+}
+
 __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   {
     u32 result;
@@ -2669,6 +2784,20 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x0455: plain = 0x0414; break; /* DrawRec */
     case 0x0456: plain = 0x0415; break; /* DrawCircle */
     case 0x0457: plain = 0x0416; break; /* DrawEllipse */
+  }
+  switch (sel) {
+    case 0x073c: return show_help(c, (const u8 *)a[0], (u8)a[1]);
+    case 0x051f: show_about(c); return 0;
+    case 0x067a: c->tools_off &= ~a[0]; return 0;        /* SystemToolEnable */
+    case 0x067b: c->tools_off |= a[0]; return 0;         /* SystemToolDisable */
+    case 0x054a: return 0x7fUL & ~c->tools_off;          /* GetSystemToolStatus */
+    case 0x0546: return 0;      /* GetAppInfoWithAID: no other application */
+    case 0x073d: return 1;      /* RequestToApplication: not found */
+    case 0x0559: return c->app_id;                       /* GetOrgAppID */
+    case 0x052a: return 1;      /* PowerCtrlEnable: the battery allows it */
+    case 0x052b: return 1;      /* PowerCtrlDisable */
+    case 0x055d: return 1;      /* IsLcdDeviceOn */
+    case 0x073b: return 0;      /* GetPasswordStatus: none is set */
   }
   /* a light grey rectangle is laid over text already drawn, as a highlight */
   if (sel == 0x0454 && !c->window && (u16)a[0] > 0 && (u16)a[0] < 8) {

@@ -387,6 +387,17 @@ static int convert(const u8 *d, u32 len, char *title, const u8 *runtime, u32 run
   ok &= put(db, 0x636f6465UL, 1, runtime, runtime_size);
   ok &= put(db, 0x7441494eUL /* tAIN */, 1000, title, (u32)StrLen(title) + 1);
   ok &= put(db, 0x4356586dUL /* CVXm */, 1000, meta, 24);
+  {                             /* "Ver 1.0" follows the name */
+    char version[16];
+    u32 p = name_at, n = 0;
+    while (p < len && d[p]) p++;
+    while (p < len && !d[p]) p++;
+    if (p + 3 < len && d[p] == 'V' && d[p + 1] == 'e' && d[p + 2] == 'r') {
+      while (n < 15 && p + n < len && d[p + n]) { version[n] = (char)d[p + n]; n++; }
+      version[n] = 0;
+      ok &= put(db, 0x74766572UL /* tver */, 1000, version, n + 1);
+    }
+  }
   ok &= put(db, 0x43565872UL /* CVXr */, 1000, at(d, start + sizes[0] + sizes[1]), relocs);
 
   /* resource directory: 4 zero bytes, then {kind, id, size, offset, 0} */
