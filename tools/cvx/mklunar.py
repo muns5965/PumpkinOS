@@ -3,7 +3,7 @@
 import datetime
 from korean_lunar_calendar import KoreanLunarCalendar
 
-FIRST, LAST = 1999, 2049
+FIRST, LAST = 1900, 2049
 months = {}                    # lunar year -> [(start date, month, leap)]
 cal = KoreanLunarCalendar()
 day = datetime.date(FIRST, 1, 1)
@@ -27,5 +27,7 @@ open('lunar.h', 'w').write(
     '/* Korean lunar years %d..%d: made by mklunar.py, do not edit. */\n'
     '#define LUNAR_FIRST %d\n#define LUNAR_LAST %d\n'
     '/* day of the solar year of lunar 1/1, 30 day months, leap month */\n'
+    '/* after the other constants (runtime.ld): it would push them out of reach */\n'
+    '__attribute__((section(".tail.lunar")))\n'
     'static const struct { unsigned short start, bits, leap; } lunar[] = {\n%s\n};\n'
     % (FIRST, LAST, FIRST, LAST, '\n'.join(rows)))

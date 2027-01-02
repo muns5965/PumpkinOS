@@ -624,7 +624,8 @@ static void draw(Ctx *c, u16 i) {
   if (!(c->laying && p->type == LABELC))
     erase(p->left, p->top, p->right - p->left + 1, h);
   if (put_picture(p, c->picture[i]) ||
-      (p->type == BUTTONC && system_arrow(p, c->picture[i]))) {
+      ((p->type == BUTTONC || p->type == REPEATBUTTONC) &&
+       system_arrow(p, c->picture[i]))) {
     if (i + 1 == c->selected || (p->type == PUSHBUTTONC && o[10])) invert_inside(p);
     return;
   }
@@ -886,7 +887,8 @@ static void load_form(Ctx *c) {
       label = be32(r + 20);
       if (label >= size) label = 0;
       if (label) *(u32 *)(r + 20) = (u32)m + label;
-      if (p->type == BUTTONC || p->type == PUSHBUTTONC) c->picture[i] = be16(r + 24);
+      if (p->type == BUTTONC || p->type == PUSHBUTTONC || p->type == REPEATBUTTONC)
+        c->picture[i] = be16(r + 24);
       p->popup = be16(r + 26);
     } else if (p->type == FIELDEDITC) {
       p->border = 1;
@@ -1831,7 +1833,7 @@ static u16 day_in_week(u16 y, u16 m, u16 d) { /* 0 is Sunday */
 }
 
 /* returns 0 when the date is in the table */
-static int solar_to_lunar(u32 date, u16 *ly, u16 *lm, u16 *ld, u8 *leap) {
+__attribute__((section(".tail.code.lunar"))) static int solar_to_lunar(u32 date, u16 *ly, u16 *lm, u16 *ld, u8 *leap) {
   u16 y = (u16)(date >> 16), m = (u16)(date >> 8) & 255, d = (u16)date & 255;
   u16 days, i, len, count, extra;
   if (y <= LUNAR_FIRST || y > LUNAR_LAST || m < 1 || m > 12) return -1;
@@ -2970,8 +2972,9 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     case 0x036f: /* GenericButtonSetLabel(component, text, draw) */
       p = component(c, a[0]);
       if (p) {
-        p->label = (const char *)a[1];
-        *(u32 *)(c->obj[p - c->comp] + 20) = a[1];
+        /* a string made on the stack is gone by the next redraw: keep a copy */
+        p->label = keep_label(c->copy + (u16)(p - c->comp), (const char *)a[1]);
+        *(u32 *)(c->obj[p - c->comp] + 20) = (u32)p->label;
         if ((u8)a[2]) { draw(c, (u16)(p - c->comp)); }
       }
       return 0;
