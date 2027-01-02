@@ -713,7 +713,11 @@ static void draw(Ctx *c, u16 i) {
   /* a trigger as narrow as its triangle keeps no room for a name */
   named = p->label && *p->label &&
           !(p->type == POPUPTRIGGERC && FntCharsWidth(p->label, StrLen(p->label)) > p->right - p->left);
-  if (named || p->type != POPUPTRIGGERC) text(p->label, p->left + 1, p->right, y, 1);
+  /* a popup's name stands against its triangle unless the form centres it */
+  if (named && p->type == POPUPTRIGGERC && o[19] != 1 &&
+      FntCharsWidth(p->label, StrLen(p->label)) <= p->right - p->left - 9)
+    aligned(p->label, p->left, y, p->right - 10, 2);
+  else if (named || p->type != POPUPTRIGGERC) text(p->label, p->left + 1, p->right, y, 1);
   if (p->type == POPUPTRIGGERC) { /* a small triangle under a bar */
     s16 k, x = named ? p->right - 5 : (p->left + p->right) / 2;
     s16 my = (p->top + p->bottom) / 2 - 2;
