@@ -18,6 +18,7 @@ u32 MemPtrSize(void *p);
 u16 MemSet(void *p, s32 n, u16 value_high);
 u16 MemMove(void *d, const void *s, s32 n);
 void *MemHandleLock(void *h);
+u16 MemHandleUnlock(void *h);
 void *DmGet1Resource(u32 type, u16 id);
 u8 SysHandleEvent(void *event);
 void EvtGetEvent(void *event, s32 timeout);
@@ -96,6 +97,10 @@ typedef struct { u32 type; u16 object; u16 data; u8 rest[8]; } CvEvent;
 #define DBOXTRIGGERC 3
 #define RADIOBUTTONC 4
 #define CHECKBOXC 7
+#define KEY_COPY 0x19
+#define KEY_PASTE 0x16
+#define CLIPMAX 1024          /* MAXCLIPBOARDSIZE of the SDK */
+#define CLIPOWNER 0x4376436cUL /* CvCl */
 #define FIELDEDITC 8
 #define REPEATBUTTONC 9
 #define SCROLLBARC 10
@@ -1476,10 +1481,47 @@ static int field_key(Ctx *c, u16 chr) {
   return 1;
 }
 
+/* The copy and paste pictures of a program (the note of the cash book) post
+ * these keys. A field has no selection here: copy takes all of the field,
+ * paste adds at its end, as much as fits. The text is kept as a preference of
+ * the CellVic programs: the clipboard of PumpkinOS does not give Korean back. */
+__attribute__((section(".far.clip"))) static void clip_key(Ctx *c, u8 key) {
+  u16 i, at, n, len = 0, size = CLIPMAX;
+  u8 *o = 0, *t, *clip;
+  for (i = 0; i < c->count; i++)
+    if (c->comp[i].type == FIELDEDITC && c->obj[i][9] && c->obj[i][8]) { o = c->obj[i]; break; }
+  if (!o || !(t = (u8 *)be32(o + 22))) return;
+  if (key == KEY_COPY) {
+    len = StrLen((const char *)t);
+    if (len > CLIPMAX) len = CLIPMAX;
+    if (len) PrefSetAppPreferences(CLIPOWNER, 0, 1, t, len, 0);
+    return;
+  }
+  if (!(clip = MemPtrNew(CLIPMAX))) return;
+  if (PrefGetAppPreferences(CLIPOWNER, 0, clip, &size, 0) > 0 && size <= CLIPMAX) {
+    for (at = 0; at < size; at += n) {
+      u16 chr = clip[at];
+      n = 1;
+      if (chr >= 0x81) {
+        if (at + 1 >= size) break;
+        chr = (u16)(chr << 8 | clip[at + 1]);
+        n = 2;
+      }
+      if (StrLen((const char *)be32(o + 22)) + n > be16(o + 18)) break;
+      field_key(c, chr);
+    }
+  }
+  MemPtrFree(clip);
+}
+
 /* A program's own keyboard (the kana one of the memo pad) posts its keys, a
  * byte at a time, and the field which has the keys takes them. */
 static int posted_key(Ctx *c, u8 byte) {
   u16 chr = byte;
+  if (byte == KEY_COPY || byte == KEY_PASTE) {
+    clip_key(c, byte);
+    return 1;
+  }
   if (c->lead) {
     chr = (u16)c->lead << 8 | byte;
     c->lead = 0;
