@@ -46,6 +46,10 @@
         trapfn SysAppStartup, 0xA08F, 6
         trapfn SysAppExit, 0xA090, 6
         trapfn WinDrawBitmap, 0xA226, 4
+        trapfn FtrGet, 0xA27B, 5
+        trapfn BmpCreate, 0xA3DD, 7
+        trapfn BmpGetBits, 0xA376, 2
+        trapfn BmpDelete, 0xA3DE, 2
         trapfn WinDrawRectangle, 0xA218, 3
         trapfn WinEraseLine, 0xA215, 4
         trapfn TimGetTicks, 0xA0F7, 0

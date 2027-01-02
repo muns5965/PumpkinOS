@@ -80,6 +80,9 @@ int FtrInitModule(void) {
   module->reg = pumpkin_reg_get(pumpkin_get_app_creator(), regFeatureID, &module->regSize);
   pumpkin_set_local_storage(ftr_key, module);
 
+  // tells a program that the LCD controller registers can be written to
+  FtrSet('PkLC', 0, 1);
+
   return 0;
 }
 

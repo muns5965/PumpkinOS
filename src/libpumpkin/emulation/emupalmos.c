@@ -306,12 +306,32 @@ int emupalmos_check_address(uint32_t address, uint32_t size, int read) {
   return emupalmos_check_address_ex(NULL, address, size, read, 0);
 }
 
+#define DBREG_BASE 0xFFFFF000U
+#define DBREG_END  0xFFFFFC00U
+#define DBREG_LSSA 0xFFFFFA00U
+// not on a real chip: read only, the monotonic clock in microseconds
+#define DBREG_USEC 0xFFFFFBF0U
+
+static uint32_t dbreg_read(emu_state_t *state, uint32_t address, int n) {
+  uint32_t value = 0;
+  for (int i = 0; i < n; i++) value = (value << 8) | state->dbreg[address - DBREG_BASE + i];
+  return value;
+}
+
+static void dbreg_write(emu_state_t *state, uint32_t address, uint32_t value, int n) {
+  for (int i = 0; i < n; i++) state->dbreg[address - DBREG_BASE + i] = value >> (8 * (n - 1 - i));
+}
+
 uint8_t cpu_read_byte(uint32_t address) {
   emu_state_t *state = pumpkin_get_local_storage(emu_key);
   uint8_t *ram;
   uint32_t value;
 
   if (state->read_byte) return state->read_byte(address);
+
+  if (address >= DBREG_BASE && address <= DBREG_END - 1) {
+    return dbreg_read(state, address, 1);
+  }
 
   if (state->istate->heap_size == 0x00800000) {
     if (address >= 0x00FFF000 && address < 0x01000000) {
@@ -337,6 +357,10 @@ uint16_t cpu_read_word(uint32_t address) {
   uint32_t value;
 
   if (state->read_word) return state->read_word(address);
+
+  if (address >= DBREG_BASE && address <= DBREG_END - 2) {
+    return dbreg_read(state, address, 2);
+  }
 
   if (state->istate->heap_size == 0x00800000) {
     if (address >= 0x00FFF000 && address < 0x01000000) {
@@ -366,6 +390,16 @@ uint32_t cpu_read_long(uint32_t address) {
   uint8_t *ram;
 
   if (state->read_long) return state->read_long(address);
+
+  if (address >= DBREG_BASE && address <= DBREG_END - 4) {
+    // the screen address, until the program sets its own
+    if (address == DBREG_LSSA && dbreg_read(state, address, 4) == 0) {
+      WinLegacyGetAddr(&state->istate->screenStart, &state->istate->screenEnd);
+      return state->istate->screenStart;
+    }
+    if (address == DBREG_USEC) return (uint32_t)sys_get_clock();
+    return dbreg_read(state, address, 4);
+  }
 
   if (state->istate->heap_size == 0x00800000) {
     if (address >= 0x00FFF000 && address < 0x01000000) {
@@ -594,6 +628,11 @@ void cpu_write_byte(uint32_t address, uint8_t value) {
 
   if (state->write_byte) return state->write_byte(address, value);
 
+  if (address >= DBREG_BASE && address <= DBREG_END - 1) {
+    dbreg_write(state, address, value, 1);
+    return;
+  }
+
   if (state->istate->heap_size == 0x00800000) {
     if (address >= 0x00FFF000 && address < 0x01000000) {
       debug(DEBUG_INFO, "EmuPalmOS", "write 8 bits 0x%02X to register 0x%08X", value, address);
@@ -621,6 +660,11 @@ void cpu_write_word(uint32_t address, uint16_t value) {
 
   if (state->write_word) return state->write_word(address, value);
 
+  if (address >= DBREG_BASE && address <= DBREG_END - 2) {
+    dbreg_write(state, address, value, 2);
+    return;
+  }
+
   if (state->istate->heap_size == 0x00800000) {
     if (address >= 0x00FFF000 && address < 0x01000000) {
       debug(DEBUG_INFO, "EmuPalmOS", "write 16 bits 0x%04X to register 0x%08X", value, address);
@@ -647,6 +691,11 @@ void cpu_write_long(uint32_t address, uint32_t value) {
   uint8_t *ram;
 
   if (state->write_long) return state->write_long(address, value);
+
+  if (address >= DBREG_BASE && address <= DBREG_END - 4) {
+    dbreg_write(state, address, value, 4);
+    return;
+  }
 
   if (state->istate->heap_size == 0x00800000) {
     if (address >= 0x00FFF000 && address < 0x01000000) {

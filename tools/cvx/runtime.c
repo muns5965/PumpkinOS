@@ -50,6 +50,7 @@ void TimSecondsToDateTime(u32 seconds, DateTimeType *dt);
 void WinEraseLine(s16 x1, s16 y1, s16 x2, s16 y2);
 void WinInvertLine(s16 x1, s16 y1, s16 x2, s16 y2);
 u32 TimGetTicks(void);
+u16 FtrGet(u32 creator, u16 num, u32 *value);
 u8 WinGetPixel(s16 x, s16 y);
 typedef struct { u8 index, r, g, b; } RGBColor;
 u8 WinRGBToIndex(const RGBColor *rgb);
@@ -213,6 +214,8 @@ typedef struct {
   Late late;
   const char *name;
   u16 nmissing, missing[MISSING];
+  u8 lcd;                       /* the core has the registers and the clock */
+  u32 lcd_tick;                 /* when the program's buffer was last shown */
 } Ctx;
 
 /* Big-endian like the 68000 and always at even addresses. (Assembling these
@@ -1876,7 +1879,7 @@ static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int i
   MemPtrFree(b);
 }
 
-static u8 color_of(Ctx *c, const u8 *src, u16 w, u16 h) {
+__attribute__((section(".far.color_of"))) static u8 color_of(Ctx *c, const u8 *src, u16 w, u16 h) {
   u16 k, i, q = 0, n, len;
   int summed = 0;
   if (!c->colors || !src || !w || !h || w > 160 || h > 160) return 0;
@@ -2471,6 +2474,43 @@ static __attribute__((noinline)) void dirty_stack(void) {
   (void)junk[0];
 }
 
+/* A game may point the LCD controller of the CellVic at a grey buffer of its
+ * own and draw there. The core keeps what is written to the registers, and the
+ * buffer is copied to the screen when the program waits. */
+void *BmpCreate(s16 w, s16 h, u16 depth_high, void *ctab, u16 *err);
+void *BmpGetBits(void *b);
+u16 BmpDelete(void *b);
+
+__attribute__((section(".far.lcd"))) static void lcd_show(Ctx *c) {
+  u32 at;
+  u16 depth, err;
+  u8 mode;
+  void *b;
+
+  if (!c->lcd) return;
+  at = *(volatile u32 *)0xFFFFFA00UL;
+  mode = *(volatile u8 *)0xFFFFFA20UL;
+  depth = mode == 10 ? 4 : mode == 9 ? 2 : 0;
+  if (!at || !depth) return;
+  b = BmpCreate(160, 160, (u16)(depth << 8), 0, &err);
+  if (!b) return;
+  MemMove(BmpGetBits(b), (void *)at, depth == 4 ? 12800 : 6400);
+  WinDrawBitmap(b, 0, 0);
+  BmpDelete(b);
+  c->lcd_tick = TimGetTicks();
+}
+
+/* Microseconds. The core has a clock that fine; an older application knows
+ * only ticks, which are 10000 of them. */
+__attribute__((section(".far.fine"))) static u32 fine_time(Ctx *c) {
+  u32 t = TimGetTicks();
+
+  if (t - c->lcd_tick >= 5) lcd_show(c);
+  if (c->lcd) return *(volatile u32 *)0xFFFFFBF0UL;
+  /* ticks * 10000, without a 32 bit multiply */
+  return (t << 13) + (t << 10) + (t << 9) + (t << 8) + (t << 4);
+}
+
 __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
   {
     u32 result;
@@ -2535,10 +2575,7 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       c->window_h = (u16)a[2];
       return 0;
     case 0x0516: /* RefFineTimeRead, taken to be in microseconds */
-      {                         /* ticks * 10000, without a 32 bit multiply */
-        u32 t = TimGetTicks();
-        return (t << 13) + (t << 10) + (t << 9) + (t << 8) + (t << 4);
-      }
+      return fine_time(c);
     case 0x0518: /* RefFineTimeDiff(begin, end) */
       return a[1] - a[0];
     case 0x0306: /* SystemHandleEvent */
@@ -2914,6 +2951,7 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       box((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
       return 0;
     case 0x0513: /* RefTimeRead, taken to be in milliseconds */
+      lcd_show(c);
       SysTaskDelay(1);
       {
       u32 t = TimGetTicks();
@@ -3028,6 +3066,7 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       ellipse((u16)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], c->fill);
       return 0;
     case 0x0601: /* EventGet */
+      lcd_show(c);
       return event_get(c, (CvEvent *)a[0]);
     case 0x0741: /* SetAppStatusInfo */
       return status(c, (const Status *)a[0], 1);
@@ -3163,6 +3202,10 @@ static void run(void) {
             load_size - i < 0x8000UL ? load_size - i : 0x8000UL);
   }
   c->image = image;
+  {                             /* an older application has no registers */
+    u32 v = 0;
+    if (!FtrGet(0x506b4c43UL /* PkLC */, 0, &v) && v) c->lcd = 1;
+  }
   c->form = form;
   c->app_id = meta[5];
   c->name = resource(0x7441494eUL /* tAIN */, 1000);

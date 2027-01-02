@@ -2,7 +2,7 @@
 # ./build.sh [CellVic.prc]: the CellVic module (needs m68k-linux-gnu-gcc).
 # A release of the module has a higher number than the one before.
 set -e
-VERSION=${CELLVIC_VERSION:-16}
+VERSION=${CELLVIC_VERSION:-17}
 DIR=$(cd "$(dirname "$0")" && pwd)
 CVX=$DIR/..
 OUT=${1:-CellVic.prc}

@@ -92,6 +92,9 @@ typedef struct {
   void *extra;
   logtrap_t *lt;
   emu_internal_state_t *istate;
+  // DragonBall on chip registers 0xFFFFF000-0xFFFFFBFF, as plain storage: programs
+  // which drive the LCD controller themselves keep what they write there
+  uint8_t dbreg[0xC00];
 } emu_state_t;
 
 emu_state_t *m68k_get_emu_state(void);
