@@ -2820,7 +2820,8 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       parts[0] = (u16)a[1];
       parts[1] = (u16)a[2];
       parts[2] = (u16)a[3];
-      if (a[0]) format((char *)a[0], 11, "%d/%02d/%02d", parts);
+      /* the date format a CellVic starts with */
+      if (a[0]) format((char *)a[0], 16, "%d년%d월%d일", parts);
       return 0;
     }
     case 0x056c: /* FieldEditBufferRefresh(field) */
