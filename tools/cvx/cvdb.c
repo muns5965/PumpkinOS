@@ -62,6 +62,8 @@ enum { INT2, INT4, STRING, BLOB };
 #define ALL 0xff
 #define UNFILED 0xfe
 
+#include "cvdate.h"
+
 static u16 w16(const u8 *p) { return *(const u16 *)p; }
 static u32 w32(const u8 *p) { return *(const u32 *)p; }
 static void p16(u8 *p, u16 v) { *(u16 *)p = v; }
@@ -429,8 +431,8 @@ static int compare(const u8 *a, const u8 *b, u8 key) {
   const u8 *x = find_field(a, key), *y = find_field(b, key);
   if (!x || !y) return x ? 1 : y ? -1 : 0;
   if (x[1] == INT2 || x[1] == INT4) {
-    s32 m = x[1] == INT2 ? (s32)*(const s16 *)(x + 4) : (s32)w32(x + 4);
-    s32 n = y[1] == INT2 ? (s32)*(const s16 *)(y + 4) : (s32)w32(y + 4);
+    s32 m = x[1] == INT2 ? (s32)*(const s16 *)(x + 4) : (s32)cv_date_value(w32(x + 4));
+    s32 n = y[1] == INT2 ? (s32)*(const s16 *)(y + 4) : (s32)cv_date_value(w32(y + 4));
     return m < n ? -1 : m > n ? 1 : 0;
   } else {
     u16 i, la = w16(x + 2), lb = w16(y + 2);
@@ -476,7 +478,7 @@ static int matches(const u8 *r, const u8 *fd, int one) {
       if ((p[1] == STRING || p[1] == BLOB) && contains(p + 4, w16(p + 2), want, len)) return 1;
     } else if (type == INT2) {
       if (p[1] == INT2 && w16(p + 4) == w16(fd + 10)) return 1;
-    } else if (p[1] == INT4 && w32(p + 4) == w32(fd + 10)) {
+    } else if (p[1] == INT4 && cv_date_value(w32(p + 4)) == cv_date_value(w32(fd + 10))) {
       return 1;
     }
   }
@@ -746,6 +748,7 @@ static int field_data(CvDb *d, const u8 *f, u8 *fd) {
   p32(fd + 10, 0);
   if (f[1] == INT2 || f[1] == INT4) {
     MemMove(fd + 10, f + 4, len);
+    if (f[1] == INT4) p32(fd + 10, cv_date_value(w32(f + 4)));
   } else {
     const char *copy = kept_string(d, f + 4, len);
     if (!copy) return NO_MEMORY;
@@ -1107,6 +1110,7 @@ static int call(CvDb *d, u16 sel, u32 *a) {
         u16 len = w16(f + 2);
         if (f[1] == INT2 || f[1] == INT4) {
           MemMove((void *)a[5], f + 4, len);
+          if (f[1] == INT4) p32((u8 *)a[5], cv_date_value(w32(f + 4)));
         } else {
           u32 size = a[3];
           if (size < len) len = (u16)size;

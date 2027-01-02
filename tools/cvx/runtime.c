@@ -24,6 +24,7 @@ u8 SysHandleEvent(void *event);
 void EvtGetEvent(void *event, s32 timeout);
 void WinDrawChars(const char *s, s16 len, s16 x, s16 y);
 s16 FntCharHeight(void);
+#include "cvdate.h"
 #include "cvdb.h"
 #include "kana.h"
 
@@ -1237,7 +1238,7 @@ static int select_date(Ctx *c, const char *title, u16 year, u16 month, u16 day, 
     if (x >= 10 && x < 150 && y >= 54 && y < 132) {
       s16 n = (s16)((y - 54) / 13 * 7 + (x - 10) / 20) - (s16)first + 1;
       if (n >= 1 && n <= (s16)days) {
-        if (out) *out = ((u32)year << 16) | (month << 8) | (u16)n;
+        if (out) *out = cv_day_number(year, month, (u16)n);
         chosen = 1;
         break;
       }
@@ -1812,8 +1813,7 @@ static u16 index_of(Ctx *c, u32 id) {   /* component index + 1 */
 
 #include "lunar.h"
 
-/* Calendar. A CellVic date in a U32 is only handed from one call to another by
- * the programs seen so far; it is year, month and day in bytes here. */
+/* Calendar. The U32 form of a date is in cvdate.h. */
 static const u16 month_start[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
 
 static int leap_year(u16 y) { return !(y & 3) && (y % 100 || !(y % 400)); }
@@ -1834,8 +1834,9 @@ static u16 day_in_week(u16 y, u16 m, u16 d) { /* 0 is Sunday */
 
 /* returns 0 when the date is in the table */
 __attribute__((section(".tail.code.lunar"))) static int solar_to_lunar(u32 date, u16 *ly, u16 *lm, u16 *ld, u8 *leap) {
-  u16 y = (u16)(date >> 16), m = (u16)(date >> 8) & 255, d = (u16)date & 255;
+  u16 y, m, d;
   u16 days, i, len, count, extra;
+  cv_date_parts(date, &y, &m, &d);
   if (y <= LUNAR_FIRST || y > LUNAR_LAST || m < 1 || m > 12) return -1;
   days = (u16)(month_start[m - 1] + d - 1 + (m > 2 && leap_year(y)));
   if (days < lunar[y - LUNAR_FIRST].start) {
@@ -2944,11 +2945,14 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         draw(c, (u16)(p - c->comp));
       }
       return 0;
-    case 0x0643: /* DecodeDate(date, &year, &month, &day) */
-      if (a[1]) *(u16 *)a[1] = (u16)(a[0] >> 16);
-      if (a[2]) *(u16 *)a[2] = (u8)(a[0] >> 8);
-      if (a[3]) *(u16 *)a[3] = (u8)a[0];
+    case 0x0643: { /* DecodeDate(date, &year, &month, &day) */
+      u16 y, m, d;
+      cv_date_parts(a[0], &y, &m, &d);
+      if (a[1]) *(u16 *)a[1] = y;
+      if (a[2]) *(u16 *)a[2] = m;
+      if (a[3]) *(u16 *)a[3] = d;
       return 0;
+    }
     case 0x0659: /* GRDrawSimpleMsgBox(region, text) */
     case 0x065d: /* GRDrawSimpleVariableMsgBox(region, text, flag) */
       if (a[0]) note_box((const u8 *)a[0], (const char *)a[1], sel == 0x065d);
@@ -3046,7 +3050,7 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       return 0;
     }
     case 0x0644: /* EncodeDate(year, month, day) */
-      return ((u32)(u16)a[0] << 16) | ((u16)a[1] << 8) | ((u16)a[2] & 255);
+      return cv_day_number((u16)a[0], (u16)a[1], (u16)a[2]);
     case 0x0645: /* DayInWeek(year, month, day) */
       return day_in_week((u16)a[0], (u16)a[1], (u16)a[2]);
     case 0x0646: /* DaysInMonth(year, month) */
