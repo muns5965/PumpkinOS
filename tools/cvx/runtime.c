@@ -2951,7 +2951,7 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       box((u16)a[0], (s16)a[1], (s16)a[2], (s16)a[3], (s16)a[4]);
       return 0;
     case 0x0513: /* RefTimeRead, taken to be in milliseconds */
-      lcd_show(c);
+      if (TimGetTicks() - c->lcd_tick >= 5) lcd_show(c);
       SysTaskDelay(1);
       {
       u32 t = TimGetTicks();

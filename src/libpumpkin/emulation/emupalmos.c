@@ -292,6 +292,11 @@ int emupalmos_check_address_ex(void *_state, uint32_t address, uint32_t size, in
   }
 #endif
 
+  if (!valid && state->own_lcd) {
+    debug(DEBUG_ERROR, "EmuPalmOS", "outside memory, ignored: %s %u at 0x%08X", read ? "read" : "write", size, address);
+    return 0;
+  }
+
   if (!valid) {
     m68k_pulse_halt();
     sys_snprintf(buf, sizeof(buf)-1, "%s %d bytes(s) %s invalid 68K address 0x%08X", read ? "Read" : "Write", size, read ? "from" : "to", address);
@@ -694,6 +699,7 @@ void cpu_write_long(uint32_t address, uint32_t value) {
 
   if (address >= DBREG_BASE && address <= DBREG_END - 4) {
     dbreg_write(state, address, value, 4);
+    if (address == DBREG_LSSA) state->own_lcd = 1;
     return;
   }
 
