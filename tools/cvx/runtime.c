@@ -250,15 +250,23 @@ static void erase(s16 l, s16 t, s16 w, s16 h) {
  * wide as the text is measured, so wrapping and centring stay as they are */
 static void symbol(u16 code, s16 x, s16 y, u16 w, s16 h) {
   static const u8 arrow[7] = { 0x10, 0x08, 0x04, 0xfe, 0x04, 0x08, 0x10 };
-  static const u8 hand[7] = { 0x60, 0x9f, 0x81, 0x8e, 0x88, 0x8c, 0xf8 };
-  u16 i, k, columns = w > 8 ? 8 : w;
-  s16 top = y + (h > 7 ? (h - 7) / 2 : 0), left = x + (w - columns) / 2;
+  /* an outline: the thumb, the pointing finger and three curled ones */
+  static const u16 hand[9] = { 0x060, 0x090, 0x33f, 0x201, 0x21f, 0x210, 0x218, 0x310, 0x0f0 };
+  u16 i, k, columns = w > 8 ? 8 : w, rows = code == 0xa1e6 ? 7 : 9;
+  u16 high;
+  s16 top = y + (h > (s16)rows ? (s16)(h - rows) / 2 : 0), left = x + (w - columns) / 2;
   erase(x, y, w, h);
-  for (i = 0; i < 7; i++) {
+  high = 0x80;
+  if (code != 0xa1e6) {         /* a hand reaches into the blanks beside it */
+    columns = 10;
+    left = x + ((s16)w - 10) / 2;
+    high = 0x200;
+  }
+  for (i = 0; i < rows; i++) {
     u16 bits = code == 0xa1e6 ? arrow[i] : hand[i];
     for (k = 0; k < columns; k++) {
       u16 from = code == 0xa2d0 ? columns - 1 - k : k;  /* the other way round */
-      if (bits & (0x80 >> from)) WinDrawLine(left + k, top + i, left + k, top + i);
+      if (bits & (high >> from)) WinDrawLine(left + k, top + i, left + k, top + i);
     }
   }
 }
