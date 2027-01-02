@@ -717,7 +717,7 @@ static void draw(Ctx *c, u16 i) {
       WinDrawLine(l + 2, t + 3, l + 4, t + 5);
       WinDrawLine(l + 4, t + 5, l + 7, t);
     }
-    aligned(p->label, l + 11, y, p->right, 0);
+    aligned(p->label, l + 10, y, p->right, 0);
     return;
   }
   if (is_cell(p)) frame(p->left, p->top, p->right, p->bottom);
