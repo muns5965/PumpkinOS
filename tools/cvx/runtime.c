@@ -723,19 +723,6 @@ static void draw(Ctx *c, u16 i) {
   if (i + 1 == c->selected || (p->type == PUSHBUTTONC && o[10])) invert_inside(p);
 }
 
-/* The cells have no border on the CellVic; thick lines every third cell are
- * added here so that the boxes can be told apart. */
-static void box_lines(Ctx *c) {
-  u16 i, n = 0;
-  for (i = 0; i < c->count; i++) {
-    const Comp *p = &c->comp[i];
-    if (!is_cell(p)) continue;
-    if (n % 9 == 2 || n % 9 == 5) WinDrawLine(p->right - 1, p->top, p->right - 1, p->bottom);
-    if (n / 9 == 2 || n / 9 == 5) WinDrawLine(p->left, p->bottom - 1, p->right, p->bottom - 1);
-    n++;
-  }
-}
-
 static void shade(s16 x1, s16 y1, s16 x2, s16 y2);
 
 /* The system heads a form with the program's icon (number at 20 in the form)
@@ -786,7 +773,6 @@ static void draw_all(Ctx *c) {
   for (i = 0; i < c->count; i++) draw(c, i);
   c->laying = 0;
   draw_late(c);
-  box_lines(c);
   if (!c->dialog) title_icon(c);
   color_areas(c);
   for (i = 0; i < c->ngrey; i++) shade(c->grey[i][0], c->grey[i][1], c->grey[i][2], c->grey[i][3]);
@@ -965,7 +951,6 @@ static void pop_level(Ctx *c) {
            said(&c->comp[i]) != l->said[i]))
         draw(c, i);
     draw_late(c);
-    box_lines(c);
     color_areas(c);             /* the buttons were drawn again in black */
   } else {
     draw_all(c);
@@ -1722,7 +1707,6 @@ static int event_get(Ctx *c, CvEvent *out) {
       }
       if (c->comp[i - 1].type != TABLEC) {
         draw(c, i - 1);
-        box_lines(c);
         color_areas(c);
       }
     } else {
@@ -2825,7 +2809,7 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       if (p) {
         p->label = (const char *)a[1];
         *(u32 *)(c->obj[p - c->comp] + 20) = a[1];
-        if ((u8)a[2]) { draw(c, (u16)(p - c->comp)); box_lines(c); }
+        if ((u8)a[2]) { draw(c, (u16)(p - c->comp)); }
       }
       return 0;
     case 0x0104: /* MoveBlock(source, destination, size) */
