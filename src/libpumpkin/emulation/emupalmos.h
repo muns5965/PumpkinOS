@@ -95,9 +95,6 @@ typedef struct {
   // DragonBall on chip registers 0xFFFFF000-0xFFFFFBFF, as plain storage: programs
   // which drive the LCD controller themselves keep what they write there
   uint8_t dbreg[0xC00];
-  // the program drives the LCD itself: its drawing code does not clip, and the
-  // hardware it was written for does not stop a program which goes outside
-  uint8_t own_lcd;
 } emu_state_t;
 
 emu_state_t *m68k_get_emu_state(void);

@@ -292,11 +292,6 @@ int emupalmos_check_address_ex(void *_state, uint32_t address, uint32_t size, in
   }
 #endif
 
-  if (!valid && state->own_lcd) {
-    debug(DEBUG_ERROR, "EmuPalmOS", "outside memory, ignored: %s %u at 0x%08X", read ? "read" : "write", size, address);
-    return 0;
-  }
-
   if (!valid) {
     m68k_pulse_halt();
     sys_snprintf(buf, sizeof(buf)-1, "%s %d bytes(s) %s invalid 68K address 0x%08X", read ? "Read" : "Write", size, read ? "from" : "to", address);
@@ -316,6 +311,10 @@ int emupalmos_check_address(uint32_t address, uint32_t size, int read) {
 #define DBREG_LSSA 0xFFFFFA00U
 // not on a real chip: read only, the monotonic clock in microseconds
 #define DBREG_USEC 0xFFFFFBF0U
+#define DBREG_PICF 0xFFFFFA20U
+// how far behind its buffer a drawing routine which does not clip can get: a
+// negative row taken as unsigned, 65536 rows of 80 bytes, is 5 MB
+#define LCD_REACH 0x00600000U
 
 static uint32_t dbreg_read(emu_state_t *state, uint32_t address, int n) {
   uint32_t value = 0;
@@ -325,6 +324,36 @@ static uint32_t dbreg_read(emu_state_t *state, uint32_t address, int n) {
 
 static void dbreg_write(emu_state_t *state, uint32_t address, uint32_t value, int n) {
   for (int i = 0; i < n; i++) state->dbreg[address - DBREG_BASE + i] = value >> (8 * (n - 1 - i));
+}
+
+// While a program shows a grey buffer of its own, an instruction of it which
+// reaches memory it may not, behind that buffer, does nothing, as on the
+// hardware it was written for. Everything else is checked as always: other
+// addresses, other screen modes, and the pointers given to system calls. It can
+// not protect memory of the program which such drawing overwrites.
+static int cpu_check(emu_state_t *state, uint32_t address, uint32_t size, int read) {
+  uint32_t lssa, mode;
+  int valid;
+
+  mode = state->dbreg[DBREG_PICF - DBREG_BASE];
+  if (mode == 9 || mode == 10) {
+    lssa = dbreg_read(state, DBREG_LSSA, 4);
+    // inside the buffer nothing has to be looked at twice
+    if (lssa >= RAM_BASE && lssa != state->istate->screenStart && address >= lssa &&
+        address - lssa >= (mode == 10 ? 12800U : 6400U) && address - lssa < LCD_REACH) {
+      valid = address <= RAM_BASE + state->istate->heap_size - size;
+#ifdef HEAP_DEBUG
+      if (valid) valid = pumpkin_heap_debug_access(address - RAM_BASE, size, read);
+#endif
+      if (!valid) {
+        debug(DEBUG_ERROR, "EmuPalmOS", "behind the LCD buffer, ignored: %s %u at 0x%08X",
+          read ? "read" : "write", size, address);
+        return 0;
+      }
+    }
+  }
+
+  return emupalmos_check_address_ex(state, address, size, read, 0);
 }
 
 uint8_t cpu_read_byte(uint32_t address) {
@@ -345,7 +374,7 @@ uint8_t cpu_read_byte(uint32_t address) {
     }
   }
 
-  if (!emupalmos_check_address_ex(state, address, 1, 1, 0)) return 0;
+  if (!cpu_check(state, address, 1, 1)) return 0;
   debug(DEBUG_TRACE, "logmem", "read %u %u", address, 1);
   ram = pumpkin_heap_base();
   value = READ_BYTE(ram, address - RAM_BASE);
@@ -378,7 +407,7 @@ uint16_t cpu_read_word(uint32_t address) {
     }
   }
 
-  if (!emupalmos_check_address_ex(state, address, 2, 1, 0)) return 0;
+  if (!cpu_check(state, address, 2, 1)) return 0;
   debug(DEBUG_TRACE, "logmem", "read %u %u", address, 2);
   ram = pumpkin_heap_base();
   value = READ_WORD(ram, address - RAM_BASE);
@@ -429,7 +458,7 @@ uint32_t cpu_read_long(uint32_t address) {
     }
   }
 
-  if (!emupalmos_check_address_ex(state, address, 4, 1, 0)) return 0;
+  if (!cpu_check(state, address, 4, 1)) return 0;
   debug(DEBUG_TRACE, "logmem", "read %u %u", address, 4);
   ram = pumpkin_heap_base();
   value = READ_LONG(ram, address - RAM_BASE);
@@ -645,7 +674,7 @@ void cpu_write_byte(uint32_t address, uint8_t value) {
     }
   }
 
-  if (!emupalmos_check_address_ex(state, address, 1, 0, 0)) return;
+  if (!cpu_check(state, address, 1, 0)) return;
   debug(DEBUG_TRACE, "logmem", "write %u %u", address, 1);
 #if !defined(MUTE_MONITOR)
   if (state->istate->monitored_addr_begin) emupalmos_monitor_address(address, 1, value, 1);
@@ -677,7 +706,7 @@ void cpu_write_word(uint32_t address, uint16_t value) {
     }
   }
 
-  if (!emupalmos_check_address_ex(state, address, 2, 0, 0)) return;
+  if (!cpu_check(state, address, 2, 0)) return;
   debug(DEBUG_TRACE, "logmem", "write %u %u", address, 2);
 #if !defined(MUTE_MONITOR)
   if (state->istate->monitored_addr_begin) emupalmos_monitor_address(address, 2, value, 1);
@@ -699,7 +728,6 @@ void cpu_write_long(uint32_t address, uint32_t value) {
 
   if (address >= DBREG_BASE && address <= DBREG_END - 4) {
     dbreg_write(state, address, value, 4);
-    if (address == DBREG_LSSA) state->own_lcd = 1;
     return;
   }
 
@@ -710,7 +738,7 @@ void cpu_write_long(uint32_t address, uint32_t value) {
     }
   }
 
-  if (!emupalmos_check_address_ex(state, address, 4, 0, 0)) return;
+  if (!cpu_check(state, address, 4, 0)) return;
   debug(DEBUG_TRACE, "logmem", "write %u %u", address, 4);
 #if !defined(MUTE_MONITOR)
   if (state->istate->monitored_addr_begin) emupalmos_monitor_address(address, 4, value, 1);
