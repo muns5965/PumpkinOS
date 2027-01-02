@@ -224,7 +224,7 @@ typedef struct {
 static u16 be16(const u8 *p) { return *(const u16 *)p; }
 static u32 be32(const u8 *p) { return *(const u32 *)p; }
 
-static void post(Ctx *c, u16 type, u16 object, u16 data) {
+__attribute__((section(".mid.post"))) static void post(Ctx *c, u16 type, u16 object, u16 data) {
   u16 next = (c->tail + 1) % QUEUE;
   if (next == c->head) return;
   c->queue[c->tail].more = 0;
@@ -279,7 +279,7 @@ static void kana_char(int at, s16 x, s16 y, u16 w, s16 h) {
 }
 
 /* WinDrawChars for all the text of a program */
-static void chars(const char *s, s16 len, s16 x, s16 y) {
+__attribute__((section(".mid.chars"))) static void chars(const char *s, s16 len, s16 x, s16 y) {
   s16 i;
   if (!s || len <= 0) return;
   WinDrawChars(s, len, x, y);
@@ -385,7 +385,7 @@ static int cut(const Ctx *c, const char *s, s16 width, char *out, const char **r
   return 1;
 }
 
-static void text(const char *s, s16 left, s16 right, s16 y, int centre) {
+__attribute__((section(".mid.text"))) static void text(const char *s, s16 left, s16 right, s16 y, int centre) {
   s16 len, w;
   if (!s || !*s) return;
   len = StrLen(s);
@@ -535,7 +535,7 @@ static u16 table_cols(const u8 *o) {
 }
 
 static void cell_region(const u8 *o, u16 row, u16 col, u8 *r) {
-  s16 x = o[2], y = o[3] + (s16)row * o[36];
+  s16 x = o[2], y = o[3] + (s16)(row - be16(o + 18)) * o[36];
   u16 k;
   for (k = 0; k < col; k++) x += width_of(o, k);
   r[0] = (u8)x;
@@ -548,11 +548,12 @@ typedef void (*TableDrawer)(u8 *table, u32 row, u32 col, u8 *region);
 
 /* the program draws the cells itself */
 static void draw_table(u8 *o) {
-  u16 row, col, rows = table_rows(o), cols = table_cols(o);
+  u16 i, row, col, rows = table_rows(o), cols = table_cols(o);
   TableDrawer fn = (TableDrawer)be32(o + 40);
   u8 r[4];
   if (!fn || !o[36]) return;
-  for (row = 0; row < rows && row < 32; row++) {
+  for (i = 0; i < rows && i < 32; i++) {
+    row = be16(o + 18) + i;
     for (col = 0; col < cols; col++) {
       cell_region(o, row, col, r);
       if (r[1] > 159) return;
@@ -608,6 +609,43 @@ static int system_arrow(const Comp *p, u16 id) {
   return 1;
 }
 
+static void draw(Ctx *c, u16 i);
+
+/* A text field (buffer at 16) shows the whole lines which fit in it. The bar
+ * which names it (at 16 of the bar) counts the lines and says which is first. */
+__attribute__((section(".mid.textfield"))) static void textfield(Ctx *c, u16 i) {
+  const Comp *p = &c->comp[i];
+  u8 *o = c->obj[i], *bar = 0;
+  const char *text = (const char *)be32(o + 16), *t;
+  u16 k, n, len, total = 0, shown = 1, at = 0, width = (u16)(p->right - p->left + 1);
+  s16 ly, first = 0;
+  for (ly = p->top + 11; ly + 9 <= p->bottom; ly += 11) shown++;
+  for (t = text; t && *t && (n = FntWordWrap(t, width)) != 0; t += n) total++;
+  o[23] = (u8)shown;                    /* VisibleLines, NumberOfLines */
+  *(u16 *)(o + 24) = total;
+  for (k = 0; k < c->count; k++)
+    if (c->comp[k].type == SCROLLBARC && be16(c->obj[k] + 16) == p->id) break;
+  if (k < c->count) {
+    bar = c->obj[k];
+    first = (s16)be16(bar + 18);
+    if (first > (s16)(total - shown)) first = total - shown;
+    if (first < 0) first = 0;
+    *(u16 *)(bar + 18) = first;
+    *(u16 *)(bar + 20) = first + shown - 1;
+    *(u16 *)(bar + 22) = total;
+    *(u16 *)(bar + 24) = shown;
+  }
+  for (t = text, ly = p->top; t && *t && at < first + shown &&
+       (n = FntWordWrap(t, width)) != 0; t += n, at++) {
+    if (at < first) continue;
+    len = n;
+    while (len && t[len - 1] == '\n') len--;
+    chars(t, len, p->left, ly);
+    ly += 11;
+  }
+  if (bar) draw(c, k);
+}
+
 static void draw(Ctx *c, u16 i) {
   Comp *p = &c->comp[i];
   u8 *o = c->obj[i];
@@ -624,6 +662,8 @@ static void draw(Ctx *c, u16 i) {
   }
   if (!(c->laying && p->type == LABELC))
     erase(p->left, p->top, p->right - p->left + 1, h);
+  if (p->type == BUTTONC || p->type == PUSHBUTTONC || p->type == REPEATBUTTONC)
+    c->picture[i] = be16(o + 24);       /* programs write a new one there */
   if (put_picture(p, c->picture[i]) ||
       ((p->type == BUTTONC || p->type == REPEATBUTTONC) &&
        system_arrow(p, c->picture[i]))) {
@@ -661,17 +701,8 @@ static void draw(Ctx *c, u16 i) {
     }
     return;
   }
-  if (p->type == TEXTFIELDC) {  /* Buffer at 16 */
-    const char *t = (const char *)be32(o + 16);
-    u16 n, len;
-    s16 ly = p->top;
-    while (t && *t && ly <= p->bottom && (n = FntWordWrap(t, (u16)(p->right - p->left + 1))) != 0) {
-      len = n;
-      while (len && t[len - 1] == '\n') len--;
-      chars(t, len, p->left, ly);
-      ly += 11;
-      t += n;
-    }
+  if (p->type == TEXTFIELDC) {
+    textfield(c, i);
     return;
   }
   if (p->type == FIELDEDITC) {  /* Buffer at 22 */
@@ -1574,10 +1605,11 @@ static int pen_too(u8 t) {
 
 /* the row and column under the pen: event data and the offsets in it */
 static void table_tap(Ctx *c, const u8 *o, u16 id, s16 x, s16 y) {
-  u16 row, col, cols = table_cols(o);
+  u16 i, row, col, cols = table_cols(o);
   u8 r[4];
   if (!o[36]) return;
-  for (row = 0; row < table_rows(o) && row < 32; row++) {
+  for (i = 0; i < table_rows(o) && i < 32; i++) {
+    row = be16(o + 18) + i;
     for (col = 0; col < cols; col++) {
       cell_region(o, row, col, r);
       if (x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]) {
@@ -1592,18 +1624,39 @@ static void table_tap(Ctx *c, const u8 *o, u16 id, s16 x, s16 y) {
 }
 
 /* a page up or down; the program moves its table when it hears of it */
+static u16 index_of(Ctx *c, u32 id);
+static void draw(Ctx *c, u16 i);
 static void scroll_tap(Ctx *c, u8 *o, u16 id, s16 y) {
   s16 start = (s16)be16(o + 18), total = (s16)be16(o + 22), page = (s16)be16(o + 24);
-  u16 tail = c->tail;
+  u16 tail = c->tail, k;
+  s16 shown, step;
   if (page <= 0) return;
-  start += y < (o[3] + o[5]) / 2 ? -page : page;
-  if (start > total - page) start = total - page;
+  /* a bar names the table it moves (at 16): the system turns its rows */
+  k = index_of(c, be16(o + 16));
+  if (k && c->comp[k - 1].type == TEXTFIELDC) {    /* it reads the bar itself */
+    step = y < o[3] + 7 || y > o[5] - 7 ? 1 : page;
+    *(u16 *)(o + 18) = y < (o[3] + o[5]) / 2 ? (start > step ? start - step : 0)
+                                              : start + step;
+    draw(c, k - 1);
+    return;
+  }
+  if (k && c->comp[k - 1].type != TABLEC) k = 0;
+  shown = k ? (s16)table_rows(c->obj[k - 1]) : page;
+  step = y < o[3] + 7 || y > o[5] - 7 ? 1 : page;       /* an arrow: one line */
+  start += y < (o[3] + o[5]) / 2 ? -step : step;
+  if (start > total - shown) start = total - shown;
   if (start < 0) start = 0;
   if (start == (s16)be16(o + 18)) return;
   *(u16 *)(o + 18) = start;
-  *(u16 *)(o + 20) = start + page - 1;
+  *(u16 *)(o + 20) = start + shown - 1;
+  draw(c, index_of(c, id) - 1);
+  if (k) {
+    *(u16 *)(c->obj[k - 1] + 18) = start;
+    *(u16 *)(c->obj[k - 1] + 20) = start + shown - 1;
+    draw(c, k - 1);
+  }
   post(c, SCROLLBAREVENT, id, (u16)start);
-  if (tail != c->tail) c->queue[tail].more = (u16)(start + page - 1);
+  if (tail != c->tail) c->queue[tail].more = (u16)(start + shown - 1);
 }
 
 /* The application's menu (resource type 51): an id and a count of bars, the
@@ -1777,7 +1830,7 @@ static int event_get(Ctx *c, CvEvent *out) {
   }
 }
 
-static Comp *component(Ctx *c, u32 handle) {
+__attribute__((section(".mid.component"))) static Comp *component(Ctx *c, u32 handle) {
   u16 i;
   for (i = 0; i < c->count; i++)
     if ((u32)c->obj[i] == handle) return &c->comp[i];
@@ -1824,7 +1877,7 @@ static u16 days_in_month(u16 y, u16 m) {
   return (u16)(30 + ((m + (m >> 3)) & 1));   /* no table: one may be out of reach */
 }
 
-static u16 day_in_week(u16 y, u16 m, u16 d) { /* 0 is Sunday */
+__attribute__((section(".mid.diw"))) static u16 day_in_week(u16 y, u16 m, u16 d) { /* 0 is Sunday */
   /* a string stays in reach of this function, a table of its own does not */
   const char *add = "032503514624";
   if (m < 1 || m > 12) return 0;
@@ -1860,7 +1913,7 @@ __attribute__((section(".tail.code.lunar"))) static int solar_to_lunar(u32 date,
 
 /* PutRec: one bit a pixel, and the rows follow each other without any padding
  * to a byte (the stride is then the width). It becomes a version 0 Palm bitmap, whose rows are words. */
-static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int invert) {
+__attribute__((section(".mid.put_rec"))) static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int invert) {
   u16 row_bytes, size, i, j;
   u16 bit, line = 0;
   u8 *b, *row;
@@ -2053,7 +2106,7 @@ static int put_tile(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h) {
 }
 
 /* A picture with 16 greys, two pixels a byte, as a 4 bit Palm bitmap. */
-static void put_image(const u8 *src, s16 x, s16 y, u16 w, u16 h) {
+__attribute__((section(".mid.put_image"))) static void put_image(const u8 *src, s16 x, s16 y, u16 w, u16 h) {
   u16 row_bytes, size, i, j;
   u32 n = 0;
   u8 *b, *row;
@@ -2366,13 +2419,13 @@ static void dotted(u16 grey, s16 x, s16 y, s16 n, int down) {
   }
 }
 
-static void box(u16 grey, s16 x, s16 y, s16 w, s16 h) {
+__attribute__((section(".mid.box"))) static void box(u16 grey, s16 x, s16 y, s16 w, s16 h) {
   Rect r = { x, y, w, h };
   if (grey) WinDrawRectangle(&r, 0);
   else WinEraseRectangle(&r, 0);
 }
 
-static void line(u16 grey, s16 x1, s16 y1, s16 x2, s16 y2) {
+__attribute__((section(".mid.line"))) static void line(u16 grey, s16 x1, s16 y1, s16 x2, s16 y2) {
   if (grey) WinDrawLine(x1, y1, x2, y2);
   else WinEraseLine(x1, y1, x2, y2);
 }
@@ -2404,7 +2457,7 @@ static void ellipse(u16 grey, s16 cx, s16 cy, u16 rx, u16 ry, u16 filled) {
 /* Saved state is kept in the unsaved preferences, one entry per application. */
 #define STATE_CREATOR 0x43764153UL /* CvAS */
 
-static u16 status(Ctx *c, const Status *s, int save) {
+__attribute__((section(".mid.status"))) static u16 status(Ctx *c, const Status *s, int save) {
   u16 id = (u16)(c->app_id >> 16) ^ (u16)c->app_id;
   u16 n1, n2, size, stored;
   u8 *buf;
@@ -2490,7 +2543,7 @@ static void write_memo(Ctx *c) {
 }
 
 /* A light grey laid over what is there: the white turns grey, the text stays. */
-static void shade(s16 x1, s16 y1, s16 x2, s16 y2) {
+__attribute__((section(".mid.shade"))) static void shade(s16 x1, s16 y1, s16 x2, s16 y2) {
   u8 old = WinSetForeColor(grey_index(5));
   u16 coords;
   s16 x, y;
@@ -2781,6 +2834,10 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
         if (tail != c->tail) c->queue[tail].more = *(const u16 *)ev->rest;
         return 1;
       }
+    case 0x073e: /* ChangeToApplication(id, command, parameter): 1 is the
+                    home screen; other programs cannot be started */
+      if (a[0] == 1) c->stopped = 1;
+      return 0;
     case 0x0365: /* TableSetDrawCallback(table, function) */
       p = component(c, a[0]);
       if (p && p->type == TABLEC) {
@@ -2855,6 +2912,10 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
           if (c->obj[i] == (u8 *)a[0]) break;
         if (i == c->count) return 0;
         if (sel == 0x0732 && c->comp[i].type == TEXTFIELDC) {
+          u16 k;                        /* a new text is read from its top */
+          for (k = 0; k < c->count; k++)
+            if (c->comp[k].type == SCROLLBARC && be16(c->obj[k] + 16) == c->comp[i].id)
+              *(u16 *)(c->obj[k] + 18) = 0;
           *(u32 *)(c->obj[i] + 16) = a[1];
           draw(c, i);
         } else if (sel == 0x065e && c->comp[i].type == LISTC) {
