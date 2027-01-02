@@ -45,11 +45,13 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 | ACON | 1.0 | O | **검은 화면** | - |
 | 고도리 | 1.0 | O | O (새 APK 필요) | 패 돌리기, 카드 내기, 점수 화면, 홈 복귀 (PC) |
 | 퍼즐버블 | 1.0 | O | O | 타이틀, 라운드 1, 발사 (PC) |
+| 다이어리 | - | O | 정상 (모듈 19) | 등록·수정·삭제, 재실행 유지, 전체 보호·해제 (PC) |
 | UTF8 FontLib | 0.21 | **X** (프로그램이 너무 큼) | - | - |
 
 ## 지원되지 않는 기능
 
 - 효과음, 알람 (`SoundOn`, `SoundOff`, `SetAlarm`, `AlarmSoundOn`)
+- `비분류` 분류는 MemoDB에서 목록에 없는 특수 분류로 답합니다 (다이어리 동작에서 추정, 실기 미확인)
 - 도움말·정보 창 (`ShowHelpMessage`, `ShowAbout`)
 - 적외선 전송, 다른 앱 호출, 암호 상자, 전원·시스템 도구
 - 화면 직접 접근과 일부 그리기 (`GetScreenMem`, `LCDPutChar`, `DrawArc`, `DrawVector`)
@@ -83,6 +85,7 @@ Bring your own `.cvx`, and do not publish the resulting `.prc`: it contains it.
 | ACON | 0x044d, TotalDBUsed, TotalDBSize, GetAppInfoWithAID, GetSystemToolStatus, GetOrgAppID, FormSetTitle, SystemToolEnable, ShowHelpMessage, GetSysOwner |
 | 고도리 | GetSystemToolStatus, SystemToolEnable, SystemToolDisable |
 | 퍼즐버블 | 0x045c, Mpow, SystemToolEnable, SystemToolDisable, SoundOn |
+| 다이어리 | - | O | 정상 (모듈 19) | 등록·수정·삭제, 재실행 유지, 전체 보호·해제 (PC) |
 | UTF8 FontLib | ChangeToApplication |
 
 ## Forms, dialogs and input

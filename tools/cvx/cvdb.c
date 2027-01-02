@@ -60,6 +60,7 @@ enum { INT2, INT4, STRING, BLOB };
 #define TABLE_NAME 21          /* TABLE_NAME_LEN + 1 of the SDK */
 #define MAXDATA 16000           /* one field */
 #define ALL 0xff
+#define UNFILED 0xfe
 
 static u16 w16(const u8 *p) { return *(const u16 *)p; }
 static u32 w32(const u8 *p) { return *(const u32 *)p; }
@@ -941,6 +942,13 @@ static int call(CvDb *d, u16 sel, u32 *a) {
           if (a[2]) *(u8 *)a[2] = f[0];
           return OK;
         }
+      /* The memo table of a device answers for its "unfiled" category, which is
+       * not one of the listed ones (inferred from the diary, which makes its own
+       * category number 0 in an empty list). */
+      if (same((const char *)t + 12, "MemoDB", NAME) && same((const char *)want, "비분류", NAME)) {
+        if (a[2]) *(u8 *)a[2] = UNFILED;
+        return OK;
+      }
       return BAD_CAT_NAME;
     }
     case 0x064c: { /* DBMGetInfoCategories(table, Cat *, &n) */

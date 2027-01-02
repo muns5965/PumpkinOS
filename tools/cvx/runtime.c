@@ -400,6 +400,9 @@ static void invert_inside(const Comp *p) {
 static int is_cell(const Comp *p) { return p->type == PUSHBUTTONC; }
 
 static void put_rec(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 stride, int invert);
+static void put_greys4(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 style);
+static u8 mix(u8 old, u8 v, u16 style);
+static u8 dot2(const u8 *src, u32 n);
 
 /* A picture resource: width and height at 8 and 10, from byte 24 on one bit a
  * pixel, rows following each other as in PutRec. It is centred on the component. */
@@ -1814,10 +1817,9 @@ static const u16 month_start[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273
 static int leap_year(u16 y) { return !(y & 3) && (y % 100 || !(y % 400)); }
 
 static u16 days_in_month(u16 y, u16 m) {
-  u16 n;
   if (m < 1 || m > 12) return 0;
-  n = (u16)((m == 12 ? 365 : month_start[m]) - month_start[m - 1]);
-  return m == 2 && leap_year(y) ? 29 : n;
+  if (m == 2) return leap_year(y) ? 29 : 28;
+  return (u16)(30 + ((m + (m >> 3)) & 1));   /* no table: one may be out of reach */
 }
 
 static u16 day_in_week(u16 y, u16 m, u16 d) { /* 0 is Sunday */
@@ -2097,16 +2099,61 @@ static void *reallocate(void *old, u32 size) {
   return p;
 }
 
-/* The screen back into a picture: 1 bit (anything not white is set) or 4 bit
- * (white 0, otherwise 15; the greys in between are not read back). */
-static void save_image(u8 *dst, s16 x, s16 y, u16 w, u16 h, int grey) {
+/* The grey of a dot of the screen, 0 to 15; what is not one of the four greys
+ * of a picture counts as black. */
+__attribute__((section(".far.level_at")))
+static u8 level_at(s16 x, s16 y) {
+  u8 index = (u8)WinGetPixel(x, y), k;
+  if (!index) return 0;
+  for (k = 5; k < 15; k += 5)
+    if (index == (u8)(grey_index(k) >> 8)) return k;
+  return 15;
+}
+
+/* A four grey picture on the screen, by way of the 16 grey one. */
+__attribute__((section(".far.put_greys4")))
+static void put_greys4(const u8 *src, s16 x, s16 y, u16 w, u16 h, u16 style) {
+  u16 i, j;
+  u32 n = 0;
+  u8 *b;
+  if (!src || !w || !h || w > 160 || h > 160) return;
+  b = MemPtrNew((mul(w, h) + 1) >> 1);
+  if (!b) return;
+  for (j = 0; j < h; j++)
+    for (i = 0; i < w; i++, n++) {
+      u8 old = style >= 1 && style <= 3 ? level_at(x + i, y + j) : 0;
+      u8 v = mix(old, dot2(src, n), style);
+      if (n & 1) b[n >> 1] = (u8)((b[n >> 1] & 0xf0) | v);
+      else b[n >> 1] = (u8)((b[n >> 1] & 0x0f) | (v << 4));
+    }
+  put_image(b, x, y, w, h);
+  MemPtrFree(b);
+}
+
+/* Pictures come in three kinds, rows following each other without padding. */
+#define DOTS1 0                 /* one bit */
+#define DOTS4 1                 /* 16 greys */
+#define DOTS2 2                 /* four greys: 0 white, 1 light, 2 dark, 3 black */
+
+static u8 level_at(s16 x, s16 y);
+
+/* The screen back into a picture: anything not white is black, except with four
+ * greys, where the greys are read back too. */
+__attribute__((section(".far.save_image")))
+static void save_image(u8 *dst, s16 x, s16 y, u16 w, u16 h, int kind) {
   u16 i, j;
   u32 n = 0;
   if (!dst || w > 160 || h > 160) return;
   for (j = 0; j < h; j++) {
     for (i = 0; i < w; i++, n++) {
+      if (kind == DOTS2) {
+        u16 at = (u16)(6 - ((u16)(n & 3) << 1));
+        u8 v = (u8)((level_at(x + i, y + j) + 2) / 5);
+        dst[n >> 2] = (u8)((dst[n >> 2] & ~(3 << at)) | (v << at));
+        continue;
+      }
       int on = WinGetPixel(x + i, y + j) != 0;
-      if (grey) {
+      if (kind == DOTS4) {
         u8 v = on ? 15 : 0;
         if (n & 1) dst[n >> 1] = (u8)((dst[n >> 1] & 0xf0) | v);
         else dst[n >> 1] = (u8)((dst[n >> 1] & 0x0f) | (v << 4));
@@ -2130,9 +2177,10 @@ static u16 checksum(const u8 *p, u16 n) {
   return s;
 }
 
-static u16 saved_size(u16 w, u16 h, int grey) {
+static u16 saved_size(u16 w, u16 h, int kind) {
   u16 dots = (u16)mul(w, h);
-  return grey ? (u16)((dots + 1) >> 1) : (u16)((dots + 7) >> 3);
+  if (kind == DOTS2) return (u16)((dots + 3) >> 2);
+  return kind ? (u16)((dots + 1) >> 1) : (u16)((dots + 7) >> 3);
 }
 
 static void keep_dots(Ctx *c, const u8 *buffer, s16 x, s16 y, u16 w, u16 h, int grey) {
@@ -2173,6 +2221,21 @@ static u32 mul(u16 a, u16 b) {
   return r;
 }
 
+/* A dot of a four grey picture on what is there, both as one of 16 greys. The
+ * styles of the SDK: 0 replace, 1 and, 2 exclusive or, 3 or; others replace. */
+__attribute__((section(".far.mix"))) static u8 mix(u8 old, u8 v, u16 style) {
+  u8 o = (u8)((old + 2) / 5), r = v;
+  if (style == 1) r = o & v;
+  else if (style == 2) r = o ^ v;
+  else if (style == 3) r = o | v;
+  else return (u8)(v * 5);
+  return r == o ? old : (u8)(r * 5);
+}
+
+__attribute__((section(".far.dot2"))) static u8 dot2(const u8 *src, u32 n) {
+  return (u8)((src[n >> 2] >> (6 - ((u16)(n & 3) << 1))) & 3);
+}
+
 /* ChangeWindow turns drawing to a buffer of the application, 16 greys, two
  * pixels a byte, which it later puts on the screen as a picture. Only filled
  * rectangles and pictures are drawn there; lines and text are left out. */
@@ -2194,11 +2257,11 @@ static void window_fill(Ctx *c, u8 v, s16 x, s16 y, s16 w, s16 h) {
 
 static u8 tile_of(Ctx *c, const u8 *src, u16 w, u16 h);
 static u8 tile_pixel(const u8 *src, u16 i, u16 j);
-static void window_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h, int grey) {
+__attribute__((section(".far.window_image"))) static void window_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h, int grey, u16 style) {
   u16 i, j;
   u32 n = 0;
   if (!src || w > 320 || h > 320) return;
-  c->cls = grey ? color_of(c, src, w, h) : tile_of(c, src, w, h);
+  c->cls = grey == DOTS4 ? color_of(c, src, w, h) : grey == DOTS1 ? tile_of(c, src, w, h) : 0;
   if (c->cls && (c->cmap_of != c->window || c->cmap_w != c->window_w || c->cmap_h != c->window_h)) {
     u32 size = mul(c->window_w, c->window_h);
     if (c->cmap) MemPtrFree(c->cmap);
@@ -2214,7 +2277,15 @@ static void window_image(Ctx *c, const u8 *src, s16 x, s16 y, u16 w, u16 h, int 
   for (j = 0; j < h; j++) {
     for (i = 0; i < w; i++, n++) {
       u8 v;
-      if (grey) v = (n & 1) ? src[n >> 1] & 15 : src[n >> 1] >> 4;
+      if (grey == DOTS2) {
+        u32 at;
+        s16 px = x + i, py = y + j;
+        u8 old;
+        if (px < 0 || py < 0 || (u16)px >= c->window_w || (u16)py >= c->window_h) continue;
+        at = mul(py, c->window_w) + px;
+        old = (at & 1) ? c->window[at >> 1] & 15 : c->window[at >> 1] >> 4;
+        v = mix(old, dot2(src, n), style);
+      } else if (grey) v = (n & 1) ? src[n >> 1] & 15 : src[n >> 1] >> 4;
       else if (c->cls) v = tile_pixel(src, i, j);
       else v = (src[n >> 3] >> (7 - (u16)(n & 7))) & 1 ? 15 : 0;
       window_pixel(c, x + i, y + j, v);
@@ -2553,10 +2624,11 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
                                  (s16)a[3] - (s16)a[1] + 1, (s16)a[4] - (s16)a[2] + 1);
         return 0;
       case 0x0409: /* PutRec */
-        window_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], 0);
+        window_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], DOTS1, 0);
         return 0;
       case 0x0448: /* PutImage */
-        window_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] == 2);
+        window_image(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4],
+                     (u16)a[6] == 2 ? DOTS4 : (u16)a[6] == 1 ? DOTS2 : DOTS1, (u16)a[5]);
         return 0;
       case 0x0406: case 0x0407: case 0x0408: case 0x0415: case 0x0416:
       case 0x0428: case 0x063c: /* lines, shapes and text: not in a buffer yet */
@@ -3078,8 +3150,11 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
     /* 0448-0459 are the 16 grey versions of the drawing calls. They are not in
      * the SDK headers; the accounts program picks one or the other. */
     case 0x0448: /* PutImage(picture, x, y, width, height, style, type) */
-      if (put_kept(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[6] == 2)) {
+      if (put_kept(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4],
+                   (u16)a[6] == 2 ? DOTS4 : (u16)a[6] == 1 ? DOTS2 : DOTS1)) {
         return 0;
+      } else if ((u16)a[6] == 1) {     /* four greys */
+        put_greys4((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[5]);
       } else if ((u16)a[6] == 2) {     /* 16 greys */
         if (!put_colored(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]))
           put_image((const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4]);
@@ -3098,8 +3173,11 @@ __attribute__((section(".far.cv_call"))) u32 cv_call(Ctx *c, u16 sel, u32 *a) {
       }
       return 0;
     case 0x0449: /* SaveImage(picture, x, y, width, height, type) */
-      save_image((u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[5] == 2);
-      keep_dots(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], (u16)a[5] == 2);
+      {
+        int kind = (u16)a[5] == 2 ? DOTS4 : (u16)a[5] == 1 ? DOTS2 : DOTS1;
+        save_image((u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], kind);
+        keep_dots(c, (const u8 *)a[0], (s16)a[1], (s16)a[2], (u16)a[3], (u16)a[4], kind);
+      }
       return 0;
     case 0x0547: /* GetOSVersion: programs use their greys only on 1.5. One
                   * reads the last three characters as a number, above 1.49 */
